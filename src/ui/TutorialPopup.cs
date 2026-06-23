@@ -16,8 +16,8 @@ public partial class TutorialPopup : Control
     private static readonly Color StarWhite = Colors.TextPrimary;
     private static readonly Color WarmOrange = Colors.RareAccent;
 
-    private const float ModalW = 540f;
-    private const float ModalH = 520f;
+    private const float ModalW = 600f;
+    private const float ModalH = 720f;
 
     // =============== Public API ===============
 
@@ -93,7 +93,7 @@ public partial class TutorialPopup : Control
         // Title
         var title = new Label { Text = I18n.Tr("tutorial_title") };
         title.AddThemeColorOverride("font_color", WarmOrange);
-        title.AddThemeFontSizeOverride("font_size", 16);
+        title.AddThemeFontSizeOverride("font_size", 18);
         title.HorizontalAlignment = HorizontalAlignment.Center;
         content.AddChild(title);
 
@@ -105,7 +105,7 @@ public partial class TutorialPopup : Control
         body.FitContent = true;
         body.ScrollFollowing = false;
         body.ScrollActive = true;
-        body.AddThemeFontSizeOverride("normal_font_size", 12);
+        body.AddThemeFontSizeOverride("normal_font_size", 13);
         body.AddThemeColorOverride("default_color", StarWhite);
         body.SizeFlagsVertical = SizeFlags.ExpandFill;
         body.SizeFlagsHorizontal = SizeFlags.ExpandFill;

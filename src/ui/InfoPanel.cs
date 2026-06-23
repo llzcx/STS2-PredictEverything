@@ -328,16 +328,16 @@ public partial class InfoPanel : Control
         _root.AddChild(_footer);
 
         // ---- Size and positioning ----
-        float w = config.PanelW > 0 ? config.PanelW : 560f;
-        float h = config.PanelH > 0 ? config.PanelH : 680f;
+        float w = config.PanelW > 0 ? config.PanelW : 640f;
+        float h = config.PanelH > 0 ? config.PanelH : 760f;
         float y = config.PanelY > 0 ? config.PanelY : 200f;
 
         if (config.PanelX < 0)
         {
-            // Auto: left side
-            SetAnchorsPreset(LayoutPreset.TopLeft);
-            OffsetLeft = 20;
-            OffsetRight = 20 + w;
+            // Auto: right side
+            SetAnchorsPreset(LayoutPreset.TopRight);
+            OffsetLeft = -w - 20;
+            OffsetRight = -20;
             OffsetTop = y;
             OffsetBottom = y + h;
         }
@@ -1007,13 +1007,15 @@ public partial class InfoPanel : Control
         }
         Refresh();
         RefreshPlanLabel();
+        // Only override for explicit errors — RefreshPlanLabel already handles
+        // step-count warnings and success colouring correctly.
         if (_planLabel != null)
         {
             if (!feasible && error != null)
                 _planLabel.Text = $"[color=#E04040]{error}[/color]";
-            else if (!string.IsNullOrEmpty(sequence))
-                _planLabel.Text = sequence;
-            else if (rareT == null && uncT == null && comT == null && relT == null && commonPotT == null && rarePotT == null)
+            else if (string.IsNullOrEmpty(sequence)
+                     && rareT == null && uncT == null && comT == null && relT == null
+                     && commonPotT == null && rarePotT == null)
                 _planLabel.Text = "";
         }
     }

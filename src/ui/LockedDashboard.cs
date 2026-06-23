@@ -199,7 +199,7 @@ public partial class LockedDashboard : Control
         _inventoryContainer.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         _content.AddChild(_inventoryContainer);
 
-        // ---- Size and positioning (right side) ----
+        // ---- Size and positioning (left side) ----
         float w = 320f;
         float h = 550f;
         var config = PredictEverythingConfig.Instance;
@@ -212,11 +212,11 @@ public partial class LockedDashboard : Control
         }
         else
         {
-            SetAnchorsPreset(LayoutPreset.TopRight);
-            OffsetLeft = -w - 20;
-            OffsetRight = -20;
+            SetAnchorsPreset(LayoutPreset.TopLeft);
+            OffsetLeft = 20;
+            OffsetRight = 20 + w;
             OffsetTop = 200;
-            OffsetBottom = 100 + h;
+            OffsetBottom = 200 + h;
         }
         CustomMinimumSize = new Vector2(w, h);
         _fullHeight = OffsetBottom - OffsetTop;
