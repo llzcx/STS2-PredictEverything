@@ -1,7 +1,11 @@
 #!/bin/bash
 # Auto-deploy: kill game, build, deploy DLL + locales, launch
 GODOT_EXE="D:/dev/mod-dev/godot/Godot_v4.5.1-stable_mono_win64/Godot_v4.5.1-stable_mono_win64.exe"
+# Which game tree to launch. Mods are resolved relative to the executable, so both trees share the
+# deployment below and only the launched project differs. Pass "beta" for the v0.111.0 build.
 PROJECT_DIR="D:/project/game/StS2/sts2-latest"
+if [ "$1" = "beta" ]; then PROJECT_DIR="D:/project/game/StS2/beta-v0.111.0"; fi
+echo "Target project: $PROJECT_DIR"
 MOD_DIR="D:/project/game/StS2/all-mods/PredictEverything"
 RUNTIME_DIR="D:/dev/mod-dev/godot/Godot_v4.5.1-stable_mono_win64/mods/PredictEverything"
 # 1. Kill ALL Godot processes and wait for DLL to unlock

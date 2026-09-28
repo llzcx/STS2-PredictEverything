@@ -43,6 +43,8 @@ public static class PredictEverythingPatches
     public static void CrystalSphereMinigame_ctor_Postfix(
         CrystalSphereMinigame __instance, Player owner, Rng rng)
     {
+        try
+        {
         if (!LocalContext.IsMe(owner)) return;
 
         _eventCounter++;
@@ -63,7 +65,7 @@ public static class PredictEverythingPatches
         ModLogger.Info($"╔══════════════════════════════════════════════════════════════╗");
         ModLogger.Info($"║         CRYSTAL SPHERE EVENT #{_eventCounter}                               ║");
         ModLogger.Info($"╠══════════════════════════════════════════════════════════════╣");
-        ModLogger.Info($"║ Seed: {rng.Seed,-10}  Initial Counter: {rng.Counter,-5}                       ║");
+        ModLogger.Info($"║ RNG: {RngCompat.Describe(rng),-50}║");
         ModLogger.Info($"║ Items on grid (15 total):                                   ║");
 
         var items = __instance.Items;
@@ -95,6 +97,11 @@ public static class PredictEverythingPatches
             }
             ModLogger.Info("");
         }
+        }
+        catch (Exception ex)
+        {
+            ModLogger.Error($"CrystalSphereMinigame_ctor_Postfix crashed — event flow unaffected. Error: {ex}");
+        }
     }
 
     // ============= Patch 2: CellClicked — track actual divination count =============
@@ -103,8 +110,15 @@ public static class PredictEverythingPatches
     [HarmonyPrefix]
     public static void CellClicked_Prefix()
     {
+        try
+        {
         _divinationClick++;
         ModLogger.Info($"┌─ Click {_divinationClick}/{_divinationTotal} ────────────────────────────────────┐");
+        }
+        catch (Exception ex)
+        {
+            ModLogger.Error($"CellClicked_Prefix crashed — the click still runs. Error: {ex}");
+        }
     }
 
     // ============= Patch 3: Item Revealed =============
@@ -223,42 +237,77 @@ public static class PredictEverythingPatches
     [HarmonyPrefix]
     public static void Gold_ToReward_Prefix(CrystalSphereGold __instance, Player owner, Rng rng)
     {
-        if (CrystalSpherePredictor.Instance == null) return;
-        ModLogger.Info($"  [Phase1-ToReward] CrystalSphereGold → counter: {rng.Counter} (consumes 0 RNG)");
+        try
+        {
+            if (CrystalSpherePredictor.Instance == null) return;
+            ModLogger.Info($"  [Phase1-ToReward] CrystalSphereGold → {RngCompat.Describe(rng)} (consumes 0 RNG)");
+        }
+        catch (Exception ex)
+        {
+            ModLogger.Error($"Gold_ToReward_Prefix crashed — reward flow unaffected. Error: {ex}");
+        }
     }
 
     [HarmonyPatch(typeof(CrystalSpherePotion), nameof(CrystalSpherePotion.ToReward))]
     [HarmonyPrefix]
     public static void Potion_ToReward_Prefix(CrystalSpherePotion __instance, Player owner, Rng rng)
     {
-        if (CrystalSpherePredictor.Instance == null) return;
-        ModLogger.Info($"  [Phase1-ToReward] CrystalSpherePotion → counter before: {rng.Counter}");
+        try
+        {
+            if (CrystalSpherePredictor.Instance == null) return;
+            ModLogger.Info($"  [Phase1-ToReward] CrystalSpherePotion → counter before: {RngCompat.Counter(rng)}");
+        }
+        catch (Exception ex)
+        {
+            ModLogger.Error($"Potion_ToReward_Prefix crashed — reward flow unaffected. Error: {ex}");
+        }
     }
 
     [HarmonyPatch(typeof(CrystalSpherePotion), nameof(CrystalSpherePotion.ToReward))]
     [HarmonyPostfix]
     public static void Potion_ToReward_Postfix(CrystalSpherePotion __instance, Player owner, Rng rng, Reward? __result)
     {
-        if (CrystalSpherePredictor.Instance == null) return;
-        string actualName = (__result as PotionReward)?.Potion?.Title?.GetFormattedText() ?? "?";
-        CrystalSpherePredictor.Instance.UpdateActualPotionName(__instance, actualName);
-        ModLogger.Info($"  [Phase1-ToReward] CrystalSpherePotion → counter after:  {rng.Counter} (+1 NextItem), ACTUAL: [{actualName}]");
+        try
+        {
+            if (CrystalSpherePredictor.Instance == null) return;
+            string actualName = (__result as PotionReward)?.Potion?.Title?.GetFormattedText() ?? "?";
+            CrystalSpherePredictor.Instance.UpdateActualPotionName(__instance, actualName);
+            ModLogger.Info($"  [Phase1-ToReward] CrystalSpherePotion → counter after:  {RngCompat.Counter(rng)} (+1 NextItem), ACTUAL: [{actualName}]");
+        }
+        catch (Exception ex)
+        {
+            ModLogger.Error($"Potion_ToReward_Postfix crashed — reward flow unaffected. Error: {ex}");
+        }
     }
 
     [HarmonyPatch(typeof(CrystalSphereCardReward), nameof(CrystalSphereCardReward.ToReward))]
     [HarmonyPrefix]
     public static void Card_ToReward_Prefix(CrystalSphereCardReward __instance, Player owner, Rng rng)
     {
-        if (CrystalSpherePredictor.Instance == null) return;
-        ModLogger.Info($"  [Phase1-ToReward] CrystalSphereCardReward → counter: {rng.Counter} (stores RNG, 0 consumed)");
+        try
+        {
+            if (CrystalSpherePredictor.Instance == null) return;
+            ModLogger.Info($"  [Phase1-ToReward] CrystalSphereCardReward → {RngCompat.Describe(rng)} (stores RNG, 0 consumed)");
+        }
+        catch (Exception ex)
+        {
+            ModLogger.Error($"Card_ToReward_Prefix crashed — reward flow unaffected. Error: {ex}");
+        }
     }
 
     [HarmonyPatch(typeof(CrystalSphereRelic), nameof(CrystalSphereRelic.ToReward))]
     [HarmonyPrefix]
     public static void Relic_ToReward_Prefix(CrystalSphereRelic __instance, Player owner, Rng rng)
     {
-        if (CrystalSpherePredictor.Instance == null) return;
-        ModLogger.Info($"  [Phase1-ToReward] CrystalSphereRelic → counter: {rng.Counter} (stores RNG, 0 consumed)");
+        try
+        {
+            if (CrystalSpherePredictor.Instance == null) return;
+            ModLogger.Info($"  [Phase1-ToReward] CrystalSphereRelic → {RngCompat.Describe(rng)} (stores RNG, 0 consumed)");
+        }
+        catch (Exception ex)
+        {
+            ModLogger.Error($"Relic_ToReward_Prefix crashed — reward flow unaffected. Error: {ex}");
+        }
     }
 
     // CrystalSphereCurse does NOT override ToReward — inherits base (returns null)
@@ -269,20 +318,34 @@ public static class PredictEverythingPatches
     [HarmonyPrefix]
     public static void GoldReward_Populate_Prefix(GoldReward __instance)
     {
-        if (CrystalSpherePredictor.Instance == null) return;
-        var rng = (Rng?)_rngOverrideField?.GetValue(__instance);
-        if (rng != null)
-            ModLogger.Info($"  [Phase2-Populate] GoldReward (amount={__instance.Amount}) → counter before: {rng.Counter}");
+        try
+        {
+            if (CrystalSpherePredictor.Instance == null) return;
+            var rng = (Rng?)_rngOverrideField?.GetValue(__instance);
+            if (rng != null)
+                ModLogger.Info($"  [Phase2-Populate] GoldReward (amount={__instance.Amount}) → counter before: {RngCompat.Counter(rng)}");
+        }
+        catch (Exception ex)
+        {
+            ModLogger.Error($"GoldReward_Populate_Prefix crashed — reward flow unaffected. Error: {ex}");
+        }
     }
 
     [HarmonyPatch(typeof(GoldReward), nameof(GoldReward.Populate))]
     [HarmonyPostfix]
     public static void GoldReward_Populate_Postfix(GoldReward __instance)
     {
-        if (CrystalSpherePredictor.Instance == null) return;
-        var rng = (Rng?)_rngOverrideField?.GetValue(__instance);
-        if (rng != null)
-            ModLogger.Info($"  [Phase2-Populate] GoldReward → counter after: {rng.Counter} (+1 NextInt)");
+        try
+        {
+            if (CrystalSpherePredictor.Instance == null) return;
+            var rng = (Rng?)_rngOverrideField?.GetValue(__instance);
+            if (rng != null)
+                ModLogger.Info($"  [Phase2-Populate] GoldReward → counter after: {RngCompat.Counter(rng)} (+1 NextInt)");
+        }
+        catch (Exception ex)
+        {
+            ModLogger.Error($"GoldReward_Populate_Postfix crashed — reward flow unaffected. Error: {ex}");
+        }
     }
 
     [HarmonyPatch(typeof(CardReward), nameof(CardReward.Populate))]
@@ -299,7 +362,7 @@ public static class PredictEverythingPatches
                 var rngOverrideProp = options.GetType().GetProperty("RngOverride");
                 var rng = (Rng?)rngOverrideProp?.GetValue(options);
                 if (rng != null)
-                    ModLogger.Info($"  [Phase2-Populate] CardReward → counter before: {rng.Counter}");
+                    ModLogger.Info($"  [Phase2-Populate] CardReward → counter before: {RngCompat.Counter(rng)}");
                 else
                     ModLogger.Info($"  [Phase2-Populate] CardReward → RngOverride is null, using PlayerRng");
             }
@@ -342,7 +405,7 @@ public static class PredictEverythingPatches
             var options = optProp?.GetValue(__instance);
             var rngOverrideProp = options?.GetType().GetProperty("RngOverride");
             var rng = (Rng?)rngOverrideProp?.GetValue(options);
-            int counterAfter = rng?.Counter ?? -1;
+            int counterAfter = rng == null ? -1 : RngCompat.Counter(rng);
             ModLogger.Info($"  [Phase2-Populate] CardReward → counter after: {counterAfter} (+6 RNG)");
             ModLogger.Info($"  [Phase2-Populate]   ACTUAL CARDS: [{string.Join(", ", names)}]");
         }
@@ -353,19 +416,28 @@ public static class PredictEverythingPatches
     [HarmonyPrefix]
     public static void RelicReward_Populate_Prefix(RelicReward __instance)
     {
-        if (CrystalSpherePredictor.Instance == null) return;
-        var rng = (Rng?)_rngOverrideField?.GetValue(__instance);
-        if (rng != null)
-            ModLogger.Info($"  [Phase2-Populate] RelicReward → counter before: {rng.Counter}");
+        try
+        {
+            if (CrystalSpherePredictor.Instance == null) return;
+            var rng = (Rng?)_rngOverrideField?.GetValue(__instance);
+            if (rng != null)
+                ModLogger.Info($"  [Phase2-Populate] RelicReward → counter before: {RngCompat.Counter(rng)}");
+        }
+        catch (Exception ex)
+        {
+            ModLogger.Error($"RelicReward_Populate_Prefix crashed — reward flow unaffected. Error: {ex}");
+        }
     }
 
     [HarmonyPatch(typeof(RelicReward), nameof(RelicReward.Populate))]
     [HarmonyPostfix]
     public static void RelicReward_Populate_Postfix(RelicReward __instance)
     {
+        try
+        {
         if (CrystalSpherePredictor.Instance == null) return;
         var rng = (Rng?)_rngOverrideField?.GetValue(__instance);
-        int counterAfter = rng?.Counter ?? -1;
+        int counterAfter = rng == null ? -1 : RngCompat.Counter(rng);
         string actualName = "?";
         try
         {
@@ -388,6 +460,11 @@ public static class PredictEverythingPatches
         }
         catch { }
         ModLogger.Info($"  [Phase2-Populate] RelicReward → counter after: {counterAfter} (+1 PullNextRelicFromFront), ACTUAL: [{actualName}]");
+        }
+        catch (Exception ex)
+        {
+            ModLogger.Error($"RelicReward_Populate_Postfix crashed — reward flow unaffected. Error: {ex}");
+        }
     }
 
     // ============= Patch 5: MinigameComplete — full summary =============
@@ -396,6 +473,8 @@ public static class PredictEverythingPatches
     [HarmonyPrefix]
     public static void CompleteMinigame_Prefix(CrystalSphereMinigame __instance)
     {
+        try
+        {
         if (CrystalSpherePredictor.Instance?.IsActive != true) return;
         var pred = CrystalSpherePredictor.Instance;
 
@@ -415,12 +494,19 @@ public static class PredictEverythingPatches
 
         ModLogger.Info(">>> Phase 1: ToReward for ALL revealed items (in reveal order)");
         ModLogger.Info("    (All potion RNG consumed here, before any Populate)");
+        }
+        catch (Exception ex)
+        {
+            ModLogger.Error($"CompleteMinigame_Prefix crashed — reward flow unaffected. Error: {ex}");
+        }
     }
 
     [HarmonyPatch(typeof(CrystalSphereMinigame), "CompleteMinigame")]
     [HarmonyPostfix]
     public static void CompleteMinigame_Postfix(CrystalSphereMinigame __instance)
     {
+        try
+        {
         if (CrystalSpherePredictor.Instance?.IsActive != true) return;
         var pred = CrystalSpherePredictor.Instance;
 
@@ -515,6 +601,11 @@ public static class PredictEverythingPatches
         ModLogger.Info($"║         EVENT #{_eventCounter} COMPLETE                                  ║");
         ModLogger.Info($"╚══════════════════════════════════════════════════════════════╝");
         ModLogger.Info("");
+        }
+        catch (Exception ex)
+        {
+            ModLogger.Error($"CompleteMinigame_Postfix crashed — reward flow unaffected. Error: {ex}");
+        }
     }
 
     // ============= Patch 6: Mask transparency =============
@@ -523,8 +614,15 @@ public static class PredictEverythingPatches
     [HarmonyPostfix]
     public static void NCrystalSphereMask_Ready_Postfix(NCrystalSphereMask __instance)
     {
-        if (!PredictEverythingConfig.Instance.EnableTransparentMask) return;
-        __instance.SelfModulate = new Color(1f, 1f, 1f, 0.25f);
+        try
+        {
+            if (!PredictEverythingConfig.Instance.EnableTransparentMask) return;
+            __instance.SelfModulate = new Color(1f, 1f, 1f, 0.25f);
+        }
+        catch (Exception ex)
+        {
+            ModLogger.Error($"NCrystalSphereMask_Ready_Postfix crashed — screen still shows. Error: {ex}");
+        }
     }
 
     // ============= Patch 7: Screen ready — create UI panels =============
@@ -533,6 +631,8 @@ public static class PredictEverythingPatches
     [HarmonyPostfix]
     public static void Screen_Ready_Postfix(NCrystalSphereScreen __instance)
     {
+        try
+        {
         if (CrystalSpherePredictor.Instance?.IsActive != true) return;
 
         var cfg = PredictEverythingConfig.Instance;
@@ -552,5 +652,10 @@ public static class PredictEverythingPatches
 
         if (!PredictEverythingConfig.Instance.TutorialShown)
             TutorialPopup.ShowIfNeeded(__instance);
+        }
+        catch (Exception ex)
+        {
+            ModLogger.Error($"Screen_Ready_Postfix crashed — the sphere screen still shows. Error: {ex}");
+        }
     }
 }

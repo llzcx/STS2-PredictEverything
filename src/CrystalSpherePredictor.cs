@@ -23,10 +23,10 @@ public class CrystalSpherePredictor
 {
     public static CrystalSpherePredictor? Instance { get; private set; }
 
-    // RNG state
-    private uint _rngSeed;
-    private int _rngBaseCounter;
-    public int BaseCounter => _rngBaseCounter;
+    // RNG state — a frozen snapshot of the event generator plus the draws it had already consumed.
+    private RngCompat.Snapshot _rngBase = null!;
+    private int _baseCounter;
+    public int BaseCounter => _baseCounter;
 
     // Player info
     private Player _player = null!;
@@ -122,8 +122,10 @@ public class CrystalSpherePredictor
     public void Initialize(Rng rng, Player player, CrystalSphereMinigame minigame)
     {
         Instance = this;
-        _rngSeed = rng.Seed;
-        _rngBaseCounter = rng.Counter;
+        // Snapshot rather than a seed+counter pair: v0.108 dropped both, and a frozen state is what
+        // the offsets are actually expressed in. Read-only: capturing never advances the live stream.
+        _rngBase = RngCompat.Capture(rng);
+        _baseCounter = _rngBase.Count;
         _player = player;
         _minigame = minigame;
         _actIndex = player.RunState.CurrentActIndex;
@@ -150,9 +152,9 @@ public class CrystalSpherePredictor
         // Cache rarity-filtered pools at init so predictions are deterministic.
         _potionItems = minigame.Items.OfType<CrystalSpherePotion>().ToArray();
         var totalPotionCount = _potionItems.Length;
-        _cachedCommonOptions = PotionFactory.GetPotionOptions(_player, System.Array.Empty<PotionModel>())
+        _cachedCommonOptions = PotionOptions(_player)
             .Where(p => p.Rarity == PotionRarity.Common).ToArray();
-        _cachedRareOptions = PotionFactory.GetPotionOptions(_player, System.Array.Empty<PotionModel>())
+        _cachedRareOptions = PotionOptions(_player)
             .Where(p => p.Rarity == PotionRarity.Rare).ToArray();
         ModLogger.Info($"Potion options cached: common={_cachedCommonOptions.Length}, rare={_cachedRareOptions.Length}");
         var potionNames = new string[totalPotionCount];
@@ -163,7 +165,7 @@ public class CrystalSpherePredictor
             var item = _potionItems[i];
             var rarity = (PotionRarity?)_potionRarityField?.GetValue(item) ?? PotionRarity.Common;
             potionRarities[i] = rarity;
-            var prng = new Rng(_rngSeed, _rngBaseCounter + i);
+            var prng = RngAt(_baseCounter + i);
             var options = rarity == PotionRarity.Rare ? _cachedRareOptions : _cachedCommonOptions;
             var potion = prng.NextItem(options);
             string name = potion?.Title?.GetFormattedText() ?? "?";
@@ -189,8 +191,8 @@ public class CrystalSpherePredictor
         RarePotionSequence = new PotionPrediction[3];
         for (int i = 0; i < 3; i++)
         {
-            CommonPotionSequence[i] = PredictPotionByRarityAndCounter(PotionRarity.Common, _rngBaseCounter + i);
-            RarePotionSequence[i] = PredictPotionByRarityAndCounter(PotionRarity.Rare, _rngBaseCounter + i);
+            CommonPotionSequence[i] = PredictPotionByRarityAndCounter(PotionRarity.Common, _baseCounter + i);
+            RarePotionSequence[i] = PredictPotionByRarityAndCounter(PotionRarity.Rare, _baseCounter + i);
         }
         ModLogger.Info($"Potion seq: CP=[{string.Join(", ", CommonPotionSequence.Select(p => p.Name))}] RP=[{string.Join(", ", RarePotionSequence.Select(p => p.Name))}]");
 
@@ -209,7 +211,7 @@ public class CrystalSpherePredictor
         { col.LockedAt = -1; col.PlannedOffsets.Clear(); }
         BuildCardMaps();
 
-        ModLogger.Info($"Predictor initialized — seed={_rngSeed}, baseCounter={_rngBaseCounter}, " +
+        ModLogger.Info($"Predictor initialized — baseCounter={_baseCounter}, " +
             $"rarePool={_rarePool.Count}, uncommonPool={_uncommonPool.Count}, commonPool={_commonPool.Count}, " +
             $"potions={TotalPotionCount}, hasEggs=[A:{_hasEggAttack},S:{_hasEggSkill},P:{_hasEggPower}]");
 
@@ -297,7 +299,7 @@ public class CrystalSpherePredictor
     public void OnPotionRevealed(CrystalSpherePotion item)
     {
         var rarity = (PotionRarity?)_potionRarityField?.GetValue(item) ?? PotionRarity.Common;
-        int counter = _rngBaseCounter + PotionData.RevealedCount;
+        int counter = _baseCounter + PotionData.RevealedCount;
         for (int i = 0; i < _potionItems.Length; i++)
         {
             if (_potionItems[i] == item)
@@ -670,10 +672,10 @@ public class CrystalSpherePredictor
         // Treated as infinite supply — predictions never change after init.
         PotionPrediction? commonP = null;
         if (_cachedCommonOptions.Length > 0)
-            commonP = PredictPotionByRarityAndCounter(PotionRarity.Common, _rngBaseCounter + offset);
+            commonP = PredictPotionByRarityAndCounter(PotionRarity.Common, _baseCounter + offset);
         PotionPrediction? rareP = null;
         if (_cachedRareOptions.Length > 0)
-            rareP = PredictPotionByRarityAndCounter(PotionRarity.Rare, _rngBaseCounter + offset);
+            rareP = PredictPotionByRarityAndCounter(PotionRarity.Rare, _baseCounter + offset);
         return new OffsetPrediction
         {
             RareCards = PredictCards(_rarePool, offset, CardRarity.Rare),
@@ -685,9 +687,42 @@ public class CrystalSpherePredictor
         };
     }
 
+    /// <summary>
+    /// A fresh generator replaying the event's own stream from <paramref name="counter"/> draws in.
+    /// Always a private copy — the live generator is never handed out or advanced.
+    /// </summary>
+    private Rng RngAt(int counter) => RngCompat.At(_rngBase, counter);
+
+    /// <summary>
+    /// PotionFactory.GetPotionOptions lost its blacklist parameter in v0.108. The newer one-argument
+    /// body is the older one minus that filter, so dropping an empty blacklist yields exactly the same
+    /// options; resolved by reflection so one build serves both game generations.
+    /// </summary>
+    private static IEnumerable<PotionModel> PotionOptions(Player player)
+    {
+        try
+        {
+            if (_potionOptionsOne != null)
+                return (IEnumerable<PotionModel>)_potionOptionsOne.Invoke(null, new object[] { player })!;
+            if (_potionOptionsTwo != null)
+                return (IEnumerable<PotionModel>)_potionOptionsTwo.Invoke(null,
+                    new object[] { player, System.Array.Empty<PotionModel>() })!;
+        }
+        catch (Exception e)
+        {
+            ModLogger.Error("PotionOptions lookup failed", e);
+        }
+        return System.Array.Empty<PotionModel>();
+    }
+
+    private static readonly MethodInfo? _potionOptionsOne = typeof(PotionFactory)
+        .GetMethod("GetPotionOptions", new[] { typeof(Player) });
+    private static readonly MethodInfo? _potionOptionsTwo = typeof(PotionFactory)
+        .GetMethod("GetPotionOptions", new[] { typeof(Player), typeof(IEnumerable<PotionModel>) });
+
     private CardPrediction[] PredictCards(List<CardModel> pool, int offset, CardRarity rarity)
     {
-        var rng = new Rng(_rngSeed, _rngBaseCounter + offset);
+        var rng = RngAt(_baseCounter + offset);
         var result = new CardPrediction[3];
         var chosen = new HashSet<CardModel>();
 
@@ -701,11 +736,14 @@ public class CrystalSpherePredictor
             }
             var card = rng.NextItem(available)!;
             chosen.Add(card);
-            bool upgraded = false;
 
+            // The game rolls for the upgrade *before* asking whether the card can be upgraded
+            // (CardFactory.RollForUpgrade), so this draw happens for every card in the column —
+            // skipping it for a non-upgradable card would desync the rest of the column.
+            float roll = rng.NextFloat();
+            bool upgraded = false;
             if (card.IsUpgradable)
             {
-                float roll = rng.NextFloat();
                 decimal num = (decimal)roll;
                 decimal baseChance = 0m;
                 if (rarity != CardRarity.Rare)
@@ -741,7 +779,7 @@ public class CrystalSpherePredictor
     {
         try
         {
-            var rng = new Rng(_rngSeed, _rngBaseCounter + offset);
+            var rng = RngAt(_baseCounter + offset);
             float roll = rng.NextFloat();
             RelicRarity rarity = roll < 0.50f ? RelicRarity.Common
                                : roll < 0.83f ? RelicRarity.Uncommon
@@ -790,7 +828,7 @@ public class CrystalSpherePredictor
         {
             var options = rarity == PotionRarity.Rare ? _cachedRareOptions : _cachedCommonOptions;
             if (options == null || options.Length == 0) return new PotionPrediction("?", null);
-            var rng = new Rng(_rngSeed, counter);
+            var rng = RngAt(counter);
             var potion = rng.NextItem(options);
             return new PotionPrediction(potion?.Title?.GetFormattedText() ?? "?", potion);
         }
