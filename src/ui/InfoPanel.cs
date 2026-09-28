@@ -20,6 +20,7 @@ public partial class InfoPanel : Control
     private HBoxContainer _titleBar = null!;
     private VBoxContainer _rowsContainer = null!;
     private RichTextLabel _planLabel = null!;
+    private string _overlayNote = "";
     private ScrollContainer _scroll = null!;
     private HBoxContainer _headerRow = null!;
     private HBoxContainer _filterRow = null!;
@@ -761,7 +762,32 @@ public partial class InfoPanel : Control
             else
                 _planLabel.Text = sequence;
         }
+        AppendOverlayNote();
     }
+
+    /// <summary>
+    /// Note pushed by PathOverlay (the infeasible / budget hint). It lives here rather than in a
+    /// Label of its own so it reads as a continuation of the plan text; every write to
+    /// _planLabel re-appends it, which is what keeps a later refresh from dropping it.
+    /// </summary>
+    public void SetOverlayNote(string note)
+    {
+        if (note == _overlayNote) return;
+        if (_planLabel == null) { _overlayNote = note; return; }
+        var previous = OverlayNoteLine();
+        if (previous.Length > 0)
+            _planLabel.Text = _planLabel.Text.Replace(previous, "");
+        _overlayNote = note;
+        AppendOverlayNote();
+    }
+
+    private void AppendOverlayNote()
+    {
+        if (_planLabel != null) _planLabel.Text += OverlayNoteLine();
+    }
+
+    private string OverlayNoteLine() =>
+        _overlayNote.Length == 0 ? "" : $"\n[color={Colors.HexPlanned}]{_overlayNote}[/color]";
 
     /// <summary>
     /// Disable filter dropdowns for locked columns and reset their selection to default.
@@ -928,6 +954,9 @@ public partial class InfoPanel : Control
         if (_predictor == null || !_predictor.IsActive) return;
         if (_predictor.DivinationCount == 0) return;
 
+        // The overlay's verdict describes the old selection — drop it until it re-solves.
+        SetOverlayNote(string.Empty);
+
         (string, bool)? rareT = null, uncT = null, comT = null;
         string? relT = null;
 
@@ -1036,6 +1065,7 @@ public partial class InfoPanel : Control
         {
             _planLabel.Text += $"\n[color=#E8A833]{I18n.Tr("warn_potion_order")}[/color]";
         }
+        AppendOverlayNote();
     }
 
     private static void ParseCardFilter(OptionButton? ob, ColumnType col, ref (string, bool)? target)
@@ -1096,6 +1126,9 @@ public partial class InfoPanel : Control
 
     private void OnRefreshClicked()
     {
+        // The overlay's verdict describes the old selection — drop it until it re-solves.
+        SetOverlayNote(string.Empty);
+
         var predictor = CrystalSpherePredictor.Instance;
         if (predictor != null && predictor.IsActive)
         {

@@ -537,15 +537,18 @@ public static class PredictEverythingPatches
 
         var cfg = PredictEverythingConfig.Instance;
 
+        InfoPanel? panel = null;
         if (cfg.EnablePredictionPanel)
         {
-            InfoPanel.Create(__instance);
+            panel = InfoPanel.Create(__instance);
             HoverTooltip.Init(__instance);
         }
         if (cfg.EnableHoverPopup)
             HoverPopup.Create(__instance);
-        if (PredictEverythingConfig.Instance.EnableLockedDashboard)
+        if (cfg.EnableLockedDashboard)
             LockedDashboard.Create(__instance);
+        if (cfg.EnablePathOverlay)
+            PathOverlay.Create(__instance, panel);
 
         if (!PredictEverythingConfig.Instance.TutorialShown)
             TutorialPopup.ShowIfNeeded(__instance);

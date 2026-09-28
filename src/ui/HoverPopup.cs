@@ -281,11 +281,9 @@ public partial class HoverPopup : Control
         if (!cell.IsHidden) return entries;
 
         // 1. Build the ordered list of cells this click would clear
-        List<(int x, int y)> clearOrder;
-        if (_minigame.CrystalSphereTool == CrystalSphereMinigame.CrystalSphereToolType.Big)
-            clearOrder = GetAdjacentCellsOrdered(hx, hy, _minigame.GridSize.X, _minigame.GridSize.Y);
-        else
-            clearOrder = new List<(int, int)> { (hx, hy) };
+        var hidden = CellSim.SnapshotHidden(_minigame);
+        var clearOrder = CellSim.ClearOrder(_minigame, hx, hy,
+            _minigame.CrystalSphereTool == CrystalSphereMinigame.CrystalSphereToolType.Big);
 
         // 2. Simulate ClearCell for each cell in traversal order.
         //    Track which cells this click clears + which items become fully revealed.
@@ -304,7 +302,7 @@ public partial class HoverPopup : Control
             clearedThisClick.Add((cx, cy));
 
             if (gc.Item != null && !processedItems.Contains(gc.Item)
-                && AreAllCellsCleared(gc.Item, clearedThisClick))
+                && CellSim.AreAllCellsCleared(_minigame, hidden, gc.Item, clearedThisClick))
             {
                 processedItems.Add(gc.Item);
                 orderedItems.Add(gc.Item);
@@ -424,51 +422,6 @@ public partial class HoverPopup : Control
         }
 
         return entries;
-    }
-
-    /// <summary>
-    /// Check whether every cell occupied by <paramref name="item"/> is either
-    /// already revealed in the game, or covered by <paramref name="clearedThisClick"/>.
-    /// Mirrors the game's AreAllOccupiedCellsClear logic.
-    /// </summary>
-    private bool AreAllCellsCleared(CrystalSphereItem item, HashSet<(int, int)> clearedThisClick)
-    {
-        for (int i = 0; i < item.Size.X; i++)
-        {
-            for (int j = 0; j < item.Size.Y; j++)
-            {
-                int px = item.Position.X + i;
-                int py = item.Position.Y + j;
-                if (px < 0 || px >= _minigame.GridSize.X) return false;
-                if (py < 0 || py >= _minigame.GridSize.Y) return false;
-                if (!_minigame.cells[px, py].IsHidden) continue; // already revealed
-                if (clearedThisClick.Contains((px, py))) continue; // cleared this click
-                return false;
-            }
-        }
-        return true;
-    }
-
-    /// <summary>
-    /// Get 3x3 adjacent cells in the exact game order:
-    /// horizontal → vertical → diagonal → center.
-    /// </summary>
-    private static List<(int x, int y)> GetAdjacentCellsOrdered(int x, int y, int gridW, int gridH)
-    {
-        var cells = new List<(int, int)>();
-        // Horizontal (left, right)
-        for (int dx = -1; dx <= 1; dx += 2)
-        { int nx = x + dx; if (nx >= 0 && nx < gridW) cells.Add((nx, y)); }
-        // Vertical (up, down)
-        for (int dy = -1; dy <= 1; dy += 2)
-        { int ny = y + dy; if (ny >= 0 && ny < gridH) cells.Add((x, ny)); }
-        // Diagonal (top-left, bottom-left, top-right, bottom-right)
-        for (int dx = -1; dx <= 1; dx += 2)
-            for (int dy = -1; dy <= 1; dy += 2)
-            { int nx = x + dx; int ny = y + dy; if (nx >= 0 && nx < gridW && ny >= 0 && ny < gridH) cells.Add((nx, ny)); }
-        // Center
-        cells.Add((x, y));
-        return cells;
     }
 
     // ============= I18n =============

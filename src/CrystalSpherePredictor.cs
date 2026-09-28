@@ -369,11 +369,77 @@ public class CrystalSpherePredictor
         PlanChanged?.Invoke();
     }
 
+    private enum PlanState { NoPlan, AllResolved, HasPath, Infeasible }
+
     public (bool feasible, string sequence, string? error, int stepCount) ComputePlan()
+    {
+        var swPlan = Stopwatch.StartNew();
+        var (state, rawPath, goldCells, error) = ComputeRawPath();
+
+        if (state == PlanState.Infeasible) return (false, "", error, 0);
+        if (state == PlanState.AllResolved) return (true, I18n.Tr("plan_all_resolved"), null, 0);
+        if (state == PlanState.NoPlan || rawPath == null) return (true, "", null, 0);
+
+        int cur = CardPredictionOffset;
+        int potIdx = RevealedPotionCount; // global potion counter shared by CP and RP
+        var steps = new List<string>();
+        foreach (var (type, offset, itemLabel, benefit) in rawPath)
+        {
+            string label;
+            if (itemLabel != null)
+            {
+                // Filler stone — append prediction name for potions
+                string? extra = itemLabel switch
+                {
+                    "白药水" => (potIdx < CommonPotionSequence?.Length ? CommonPotionSequence[potIdx]?.Name : null),
+                    "金药水" => (potIdx < RarePotionSequence?.Length ? RarePotionSequence[potIdx]?.Name : null),
+                    _ => null
+                };
+                if (extra != null) potIdx++;
+                label = extra != null ? $"{itemLabel}@{offset}({extra})" : $"{itemLabel}@{offset}";
+                steps.Add(label);
+                cur = offset + benefit;
+            }
+            else
+            {
+                var col = type!.Value;
+                bool isPot = col == ColumnType.CommonPotion || col == ColumnType.RarePotion;
+                string? potName = null;
+                if (isPot)
+                {
+                    potName = col == ColumnType.CommonPotion
+                        ? (potIdx < CommonPotionSequence?.Length ? CommonPotionSequence[potIdx]?.Name : null)
+                        : (potIdx < RarePotionSequence?.Length ? RarePotionSequence[potIdx]?.Name : null);
+                    potIdx++;
+                }
+                label = col switch
+                {
+                    ColumnType.CommonPotion => $"白药水@{offset}({potName ?? "?"})",
+                    ColumnType.RarePotion => $"金药水@{offset}({potName ?? "?"})",
+                    _ => GetColumnState(col).Label + $"@{offset}"
+                };
+                steps.Add(label);
+                cur = offset + GetColumnState(col).RngCost;
+            }
+        }
+        var sequence = string.Join(" → ", steps);
+        if (PredictEverythingConfig.Instance.VerboseLogging)
+            ModLogger.Info($"  Plan ({swPlan.Elapsed.TotalMilliseconds:F1}ms): {sequence} (goldCells={goldCells} offset: {CardPredictionOffset}→{cur})");
+        return (true, sequence, null, steps.Count);
+    }
+
+    /// <summary>
+    /// The raw click sequence for the current manual plan — the single source of truth shared by
+    /// ComputePlan (which formats it as text) and GetPlanSteps (which the board overlay resolves
+    /// onto grid cells). Read-only: never mutates PlannedOffsets.
+    /// </summary>
+    private (PlanState state,
+        List<(ColumnType? type, int offset, string? label, int benefit)>? raw,
+        int goldCells, string? error) ComputeRawPath(bool log = true)
     {
         // Minigame over — all divination clicks exhausted
         if (_minigame != null && _minigame.DivinationCount == 0)
-            return (true, I18n.Tr("plan_all_resolved"), null, 0);
+            return (PlanState.AllResolved, null, 0, null);
 
         var allColumns = new (ColumnType type, ColumnState state)[] {
             (ColumnType.Rare, Rare), (ColumnType.Uncommon, Uncommon),
@@ -389,18 +455,18 @@ public class CrystalSpherePredictor
 
         if (pending.Count == 0)
         {
-            if (PredictEverythingConfig.Instance.VerboseLogging)
+            if (log && PredictEverythingConfig.Instance.VerboseLogging)
                 ModLogger.Info($"╔══ MANUAL PLAN ────────────────────────────────────────────");
-            return (true, "", null, 0);
+            return (PlanState.NoPlan, null, 0, null);
         }
 
         var unresolved = pending.Where(x => !x.resolved)
             .OrderBy(x => x.offset).ToList();
 
-        if (unresolved.Count == 0) return (true, I18n.Tr("plan_all_resolved"), null, 0);
+        if (unresolved.Count == 0)
+            return (PlanState.AllResolved, null, 0, null);
 
-        var swPlan = Stopwatch.StartNew();
-        if (PredictEverythingConfig.Instance.VerboseLogging)
+        if (log && PredictEverythingConfig.Instance.VerboseLogging)
         {
             var planDesc = string.Join(", ", pending.Select(x =>
                 $"{(x.resolved ? "✓" : "?")}{x.col}@{x.offset}(cost={x.cost})"));
@@ -466,9 +532,9 @@ public class CrystalSpherePredictor
                     - (fixedTargets[i - 1].TargetOffset!.Value + fixedTargets[i - 1].Benefit);
             if (totalGap > maxFill)
             {
-                if (PredictEverythingConfig.Instance.VerboseLogging)
+                if (log && PredictEverythingConfig.Instance.VerboseLogging)
                     ModLogger.Info($"  Plan: INFEASIBLE — total gap {totalGap} > available benefit {maxFill}");
-                return (false, "", string.Format(I18n.Tr("error_no_path"), CardPredictionOffset), 0);
+                return (PlanState.Infeasible, null, 0, string.Format(I18n.Tr("error_no_path"), CardPredictionOffset));
             }
         }
 
@@ -476,58 +542,23 @@ public class CrystalSpherePredictor
             maxGoldCells: stones.Sum(s => s.GridCost)); // all remaining items are available
         if (rawPath == null)
         {
-            if (PredictEverythingConfig.Instance.VerboseLogging)
-                ModLogger.Info($"  Plan ({swPlan.Elapsed.TotalMilliseconds:F1}ms): INFEASIBLE — grid DP found no path from offset {CardPredictionOffset}");
-            return (false, "", string.Format(I18n.Tr("error_no_path"), CardPredictionOffset), 0);
+            if (log && PredictEverythingConfig.Instance.VerboseLogging)
+                ModLogger.Info($"  Plan: INFEASIBLE — grid DP found no path from offset {CardPredictionOffset}");
+            return (PlanState.Infeasible, null, 0, string.Format(I18n.Tr("error_no_path"), CardPredictionOffset));
         }
 
-        int cur = CardPredictionOffset;
-        int potIdx = RevealedPotionCount; // global potion counter shared by CP and RP
-        var steps = new List<string>();
-        foreach (var (type, offset, itemLabel, benefit) in rawPath)
-        {
-            string label;
-            if (itemLabel != null)
-            {
-                // Filler stone — append prediction name for potions
-                string? extra = itemLabel switch
-                {
-                    "白药水" => (potIdx < CommonPotionSequence?.Length ? CommonPotionSequence[potIdx]?.Name : null),
-                    "金药水" => (potIdx < RarePotionSequence?.Length ? RarePotionSequence[potIdx]?.Name : null),
-                    _ => null
-                };
-                if (extra != null) potIdx++;
-                label = extra != null ? $"{itemLabel}@{offset}({extra})" : $"{itemLabel}@{offset}";
-                steps.Add(label);
-                cur = offset + benefit;
-            }
-            else
-            {
-                var col = type!.Value;
-                bool isPot = col == ColumnType.CommonPotion || col == ColumnType.RarePotion;
-                string? potName = null;
-                if (isPot)
-                {
-                    potName = col == ColumnType.CommonPotion
-                        ? (potIdx < CommonPotionSequence?.Length ? CommonPotionSequence[potIdx]?.Name : null)
-                        : (potIdx < RarePotionSequence?.Length ? RarePotionSequence[potIdx]?.Name : null);
-                    potIdx++;
-                }
-                label = col switch
-                {
-                    ColumnType.CommonPotion => $"白药水@{offset}({potName ?? "?"})",
-                    ColumnType.RarePotion => $"金药水@{offset}({potName ?? "?"})",
-                    _ => GetColumnState(col).Label + $"@{offset}"
-                };
-                steps.Add(label);
-                cur = offset + GetColumnState(col).RngCost;
-            }
-        }
-        var sequence = string.Join(" → ", steps);
-        if (PredictEverythingConfig.Instance.VerboseLogging)
-            ModLogger.Info($"  Plan ({swPlan.Elapsed.TotalMilliseconds:F1}ms): {sequence} (goldCells={goldCells} offset: {CardPredictionOffset}→{cur})");
-        return (true, sequence, null, steps.Count);
+        return (PlanState.HasPath, rawPath, goldCells, null);
     }
+
+    /// <summary>
+    /// Raw plan path for the board overlay: (target type or filler label, RNG offset, label, benefit).
+    /// Null when there is no plan, everything is already revealed, or the path is infeasible.
+    /// </summary>
+    public List<(ColumnType? type, int offset, string? label, int benefit)>? GetPlanSteps()
+        => ComputeRawPath(log: false).raw;
+
+    /// <summary>The minigame this predictor was initialized for (null before Initialize).</summary>
+    public CrystalSphereMinigame? Minigame => _minigame;
 
     public void Reset()
     {
@@ -1188,6 +1219,68 @@ public class CrystalSpherePredictor
     // =============== Stone pool ===============
 
     /// <summary>
+    /// Map a board item to its column type and RNG benefit. Gold and curse use the
+    /// <see cref="ColumnType.Rare"/> sentinel — they aren't columns — so a filler step is
+    /// matched by "benefit 6 means any card column, otherwise by DisplayLabel".
+    /// </summary>
+    private (ColumnType colType, int benefit)? ClassifyItem(CrystalSphereItem item)
+    {
+        switch (item)
+        {
+            case CrystalSphereGold:
+                return (ColumnType.Rare, 1);
+            case CrystalSpherePotion potion:
+                var r = (PotionRarity?)_potionRarityField?.GetValue(potion) ?? PotionRarity.Common;
+                return (r == PotionRarity.Rare ? ColumnType.RarePotion : ColumnType.CommonPotion, 1);
+            case CrystalSphereCardReward card:
+                var rarity = (CardRarity?)_rarityField?.GetValue(card) ?? CardRarity.Common;
+                return (rarity switch
+                {
+                    CardRarity.Rare => ColumnType.Rare,
+                    CardRarity.Uncommon => ColumnType.Uncommon,
+                    _ => ColumnType.Common
+                }, 6);
+            case CrystalSphereRelic:
+                return (ColumnType.Relic, 1);
+            case CrystalSphereCurse:
+                return (ColumnType.Rare, 0);
+            default:
+                return null;
+        }
+    }
+
+    /// <summary>
+    /// Every item on the board as a GridItem, revealed ones included. GridItem.DisplayLabel is
+    /// the very label the plan path prints, so the board overlay can bind a plan step back to
+    /// concrete items without re-deriving categories.
+    /// </summary>
+    public List<GridItem> GetAllItems()
+    {
+        var list = new List<GridItem>();
+        if (_minigame == null) return list;
+
+        int gw = _minigame.GridSize.X, gh = _minigame.GridSize.Y;
+        foreach (var item in _minigame.Items)
+        {
+            var classified = ClassifyItem(item);
+            if (classified == null) continue;
+
+            bool revealed = true;
+            for (int x = 0; x < item.Size.X && revealed; x++)
+                for (int y = 0; y < item.Size.Y; y++)
+                {
+                    int px = item.Position.X + x, py = item.Position.Y + y;
+                    if (px < 0 || px >= gw || py < 0 || py >= gh || _minigame.cells[px, py].IsHidden)
+                    { revealed = false; break; }
+                }
+
+            list.Add(GridItem.FromItem(item, classified.Value.colType, classified.Value.benefit, revealed));
+        }
+        return list;
+    }
+
+
+    /// <summary>
     /// Build the pool of available stepping stones from real grid items.
     /// Each unrevealed, non-target item contributes its grid cell cost and RNG benefit.
     /// Small golds (1 cell, +1 offset) are the cheapest stepping stones.
@@ -1213,39 +1306,9 @@ public class CrystalSpherePredictor
                 }
             if (revealed) continue;
 
-            ColumnType colType;
-            int benefit;
-            switch (item)
-            {
-                case CrystalSphereGold:
-                    colType = ColumnType.Rare; // sentinel — gold isn't a column
-                    benefit = 1;
-                    break;
-                case CrystalSpherePotion potion:
-                    var r = (PotionRarity?)_potionRarityField?.GetValue(potion) ?? PotionRarity.Common;
-                    colType = r == PotionRarity.Rare ? ColumnType.RarePotion : ColumnType.CommonPotion;
-                    benefit = 1;
-                    break;
-                case CrystalSphereCardReward card:
-                    var rarity = (CardRarity?)_rarityField?.GetValue(card) ?? CardRarity.Common;
-                    colType = rarity switch
-                    {
-                        CardRarity.Rare => ColumnType.Rare,
-                        CardRarity.Uncommon => ColumnType.Uncommon,
-                        _ => ColumnType.Common
-                    };
-                    benefit = 6;
-                    break;
-                case CrystalSphereRelic:
-                    colType = ColumnType.Relic;
-                    benefit = 1;
-                    break;
-                case CrystalSphereCurse:
-                    colType = ColumnType.Rare; // sentinel — curse isn't a column
-                    benefit = 0;
-                    break;
-                default: continue;
-            }
+            var classified = ClassifyItem(item);
+            if (classified == null) continue;
+            var (colType, benefit) = classified.Value;
 
             // Gold/curse use sentinel ColumnType — never excluded from stone pool
             if (item is not CrystalSphereGold && item is not CrystalSphereCurse
