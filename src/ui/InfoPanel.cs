@@ -20,6 +20,12 @@ public partial class InfoPanel : Control
     private HBoxContainer _titleBar = null!;
     private VBoxContainer _rowsContainer = null!;
     private RichTextLabel _planLabel = null!;
+    // The plan area is assembled from state rather than by appending to the label, so that a
+    // verdict arriving after the plan line (PathOverlay solves on its own timer) can still
+    // recolour that line instead of only adding to it.
+    private string _planSequence = "";   // plan line, uncoloured
+    private string _planOverride = "";   // pre-coloured line replacing the plan line (error / all revealed)
+    private string _planWarnings = "";   // pre-coloured amber lines (potion hints)
     private string _overlayNote = "";
     private ScrollContainer _scroll = null!;
     private HBoxContainer _headerRow = null!;
@@ -696,53 +702,50 @@ public partial class InfoPanel : Control
     {
         if (_planLabel == null || _predictor == null || !_predictor.IsActive) return;
 
-        var (feasible, sequence, error, stepCount) = _predictor.ComputePlan();
+        var (feasible, sequence, error, _) = _predictor.ComputePlan();
 
+        _planOverride = "";
+        _planSequence = "";
+        _planWarnings = "";
         if (!feasible && error != null)
-        {
-            _planLabel.Text = $"[color=#E04040]{error}[/color]";
-        }
-        else if (string.IsNullOrEmpty(sequence))
-        {
-            _planLabel.Text = "";
-        }
-        else if (sequence == I18n.Tr("plan_all_resolved"))
-        {
-            _planLabel.Text = $"[color=#2EC4B6]{sequence}[/color]";
-        }
-        else
-        {
-            if (stepCount > 8)
-                _planLabel.Text = $"[color=#E8A833]{sequence}  — {I18n.Tr("plan_long_warning")}[/color]";
-            else
-                _planLabel.Text = sequence;
-        }
-        AppendOverlayNote();
+            _planOverride = $"[color=#E04040]{error}[/color]";
+        else if (!string.IsNullOrEmpty(sequence) && sequence == I18n.Tr("plan_all_resolved"))
+            _planOverride = $"[color=#2EC4B6]{sequence}[/color]";
+        else if (!string.IsNullOrEmpty(sequence))
+            _planSequence = sequence;
+        RenderPlanLabel();
     }
 
     /// <summary>
     /// Note pushed by PathOverlay (the infeasible / budget hint). It lives here rather than in a
-    /// Label of its own so it reads as a continuation of the plan text; every write to
-    /// _planLabel re-appends it, which is what keeps a later refresh from dropping it.
+    /// Label of its own so it reads as a continuation of the plan text.
     /// </summary>
     public void SetOverlayNote(string note)
     {
         if (note == _overlayNote) return;
-        if (_planLabel == null) { _overlayNote = note; return; }
-        var previous = OverlayNoteLine();
-        if (previous.Length > 0)
-            _planLabel.Text = _planLabel.Text.Replace(previous, "");
         _overlayNote = note;
-        AppendOverlayNote();
+        RenderPlanLabel();
     }
 
-    private void AppendOverlayNote()
+    /// <summary>
+    /// Draws the plan area from state. The plan line only turns amber when PathOverlay reported
+    /// that it cannot be clicked out as drawn; the step count on its own says nothing, because
+    /// the solver either proves the route fits in the remaining divinations or explains why not.
+    /// </summary>
+    private void RenderPlanLabel()
     {
-        if (_planLabel != null) _planLabel.Text += OverlayNoteLine();
+        if (_planLabel == null) return;
+        var lines = new List<string>();
+        if (_planOverride.Length > 0)
+            lines.Add(_planOverride);
+        else if (_planSequence.Length > 0)
+            lines.Add(_overlayNote.Length > 0
+                ? $"[color={Colors.HexPlanned}]{_planSequence}[/color]"
+                : _planSequence);
+        if (_planWarnings.Length > 0) lines.Add(_planWarnings);
+        if (_overlayNote.Length > 0) lines.Add($"[color={Colors.HexPlanned}]{_overlayNote}[/color]");
+        _planLabel.Text = string.Join("\n", lines);
     }
-
-    private string OverlayNoteLine() =>
-        _overlayNote.Length == 0 ? "" : $"\n[color={Colors.HexPlanned}]{_overlayNote}[/color]";
 
     /// <summary>
     /// Disable filter dropdowns for locked columns and reset their selection to default.
@@ -959,7 +962,12 @@ public partial class InfoPanel : Control
             _predictor.CommonPotionColumn.PlannedOffsets.Clear();
             _predictor.RarePotionColumn.PlannedOffsets.Clear();
             if (_planLabel != null)
-                _planLabel.Text = $"[color=#E04040]{I18n.Tr("error_potion_index_conflict")}[/color]";
+            {
+                _planOverride = $"[color=#E04040]{I18n.Tr("error_potion_index_conflict")}[/color]";
+                _planSequence = "";
+                _planWarnings = "";
+                RenderPlanLabel();
+            }
             Refresh();
             return;
         }
@@ -993,34 +1001,35 @@ public partial class InfoPanel : Control
         }
         Refresh();
         RefreshPlanLabel();
-        // Only override for explicit errors — RefreshPlanLabel already handles
-        // step-count warnings and success colouring correctly.
-        if (_planLabel != null)
+        // ComputeOptimalPath knows the dropdown-specific errors (and the "nothing selected" case)
+        // that ComputePlan inside RefreshPlanLabel cannot see, so override the plan line here.
+        if (!feasible && error != null)
         {
-            if (!feasible && error != null)
-                _planLabel.Text = $"[color=#E04040]{error}[/color]";
-            else if (string.IsNullOrEmpty(sequence)
-                     && rareT == null && uncT == null && comT == null && relT == null
-                     && commonPotT == null && rarePotT == null)
-                _planLabel.Text = "";
+            _planOverride = $"[color=#E04040]{error}[/color]";
+            _planSequence = "";
         }
-        // No-potion warning: must come AFTER RefreshPlanLabel (which overwrites the label).
+        else if (string.IsNullOrEmpty(sequence)
+                 && rareT == null && uncT == null && comT == null && relT == null
+                 && commonPotT == null && rarePotT == null)
+        {
+            _planOverride = "";
+            _planSequence = "";
+        }
+        // No-potion warning.
         if (feasible && !string.IsNullOrEmpty(sequence)
             && _predictor.PlannedPotionCount == 0
             && _predictor.TotalPotionCount > _predictor.RevealedPotionCount
-            && (rareT != null || uncT != null || comT != null || relT != null)
-            && _planLabel != null)
+            && (rareT != null || uncT != null || comT != null || relT != null))
         {
-            _planLabel.Text += $"\n[color=#E8A833]{I18n.Tr("warn_no_potion")}[/color]";
+            _planWarnings = $"[color=#E8A833]{I18n.Tr("warn_no_potion")}[/color]";
         }
         // Potion-order warning: potions in path — must reveal at exact positions.
-        if (feasible && !string.IsNullOrEmpty(sequence)
-            && _predictor.PlannedPotionCount > 0
-            && _planLabel != null)
+        else if (feasible && !string.IsNullOrEmpty(sequence)
+                 && _predictor.PlannedPotionCount > 0)
         {
-            _planLabel.Text += $"\n[color=#E8A833]{I18n.Tr("warn_potion_order")}[/color]";
+            _planWarnings = $"[color=#E8A833]{I18n.Tr("warn_potion_order")}[/color]";
         }
-        AppendOverlayNote();
+        RenderPlanLabel();
     }
 
     private static void ParseCardFilter(OptionButton? ob, ColumnType col, ref (string, bool)? target)
