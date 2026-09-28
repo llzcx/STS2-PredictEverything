@@ -264,67 +264,22 @@ public partial class InfoPanel : Control
         _scroll.AddChild(_rowsContainer);
         _root.AddChild(_scroll);
 
-        // ---- Footer legend ----
+        // ---- Footer: the one-line how-to. Everything else lives behind the "?" button. ----
         _root.AddChild(new HSeparator());
         _footer = new VBoxContainer();
         _footer.AddThemeConstantOverride("separation", 2);
 
-        var legend1 = new RichTextLabel();
-        legend1.BbcodeEnabled = true;
-        legend1.FitContent = true;
-        legend1.ScrollActive = false;
-        legend1.AutowrapMode = TextServer.AutowrapMode.Word;
-        legend1.SizeFlagsHorizontal = SizeFlags.Fill;
-        legend1.Text = $"[color=#A0D636][b]✦[/b][/color] = {I18n.Tr("legend_upgraded")}";
-        legend1.AddThemeFontSizeOverride("normal_font_size", 11);
-        legend1.AddThemeColorOverride("default_color", Colors.TextSecondary);
-        _footer.AddChild(legend1);
-
-        var legend2 = new RichTextLabel();
-        legend2.BbcodeEnabled = true;
-        legend2.FitContent = true;
-        legend2.ScrollActive = false;
-        legend2.AutowrapMode = TextServer.AutowrapMode.Word;
-        legend2.SizeFlagsHorizontal = SizeFlags.Fill;
-        legend2.Text = I18n.Tr("legend_costs");
-        legend2.AddThemeFontSizeOverride("normal_font_size", 11);
-        legend2.AddThemeColorOverride("default_color", Colors.TextSecondary);
-        _footer.AddChild(legend2);
-
-        var legend3 = new RichTextLabel();
-        legend3.BbcodeEnabled = true;
-        legend3.FitContent = true;
-        legend3.ScrollActive = false;
-        legend3.AutowrapMode = TextServer.AutowrapMode.Word;
-        legend3.SizeFlagsHorizontal = SizeFlags.Fill;
-        legend3.Text = I18n.Tr("legend_order");
-        legend3.AddThemeFontSizeOverride("normal_font_size", 11);
-        legend3.AddThemeColorOverride("default_color", Colors.TextSecondary);
-        _footer.AddChild(legend3);
-
-        var legend4 = new RichTextLabel();
-        legend4.BbcodeEnabled = true;
-        legend4.FitContent = true;
-        legend4.ScrollActive = false;
-        legend4.AutowrapMode = TextServer.AutowrapMode.Word;
-        legend4.SizeFlagsHorizontal = SizeFlags.Fill;
-        legend4.Text = I18n.Tr("legend_filter");
-        legend4.AddThemeFontSizeOverride("normal_font_size", 11);
-        legend4.AddThemeColorOverride("default_color", Colors.TextSecondary);
-        _i18nRegistry.Add((legend4, "legend_filter"));
-        _footer.AddChild(legend4);
-
-        var legend5 = new RichTextLabel();
-        legend5.BbcodeEnabled = true;
-        legend5.FitContent = true;
-        legend5.ScrollActive = false;
-        legend5.AutowrapMode = TextServer.AutowrapMode.Word;
-        legend5.SizeFlagsHorizontal = SizeFlags.Fill;
-        legend5.Text = I18n.Tr("legend_substitute");
-        legend5.AddThemeFontSizeOverride("normal_font_size", 11);
-        legend5.AddThemeColorOverride("default_color", Colors.TextSecondary);
-        _i18nRegistry.Add((legend5, "legend_substitute"));
-        _footer.AddChild(legend5);
+        var howto = new RichTextLabel();
+        howto.BbcodeEnabled = true;
+        howto.FitContent = true;
+        howto.ScrollActive = false;
+        howto.AutowrapMode = TextServer.AutowrapMode.Word;
+        howto.SizeFlagsHorizontal = SizeFlags.Fill;
+        howto.Text = I18n.Tr("footer_howto");
+        howto.AddThemeFontSizeOverride("normal_font_size", 12);
+        howto.AddThemeColorOverride("default_color", Colors.TextSecondary);
+        _i18nRegistry.Add((howto, "footer_howto"));
+        _footer.AddChild(howto);
 
         _root.AddChild(_footer);
 

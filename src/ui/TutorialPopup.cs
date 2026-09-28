@@ -102,7 +102,9 @@ public partial class TutorialPopup : Control
         // Body — RichTextLabel with BBCode support for formatted instructions
         var body = new RichTextLabel();
         body.BbcodeEnabled = true;
-        body.FitContent = true;
+        // Not FitContent: the modal has a fixed height, so the label must fill the remaining
+        // space and scroll inside it instead of pushing its content past the panel edge.
+        body.FitContent = false;
         body.ScrollFollowing = false;
         body.ScrollActive = true;
         body.AddThemeFontSizeOverride("normal_font_size", 13);
