@@ -33,7 +33,13 @@ public class GridItem
                     System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)?.GetValue(g)) == true)
                     ? "大金币" : "小金币",
             CrystalSpherePotion => colType == ColumnType.RarePotion ? "金药水" : "白药水",
-            CrystalSphereCardReward => "任意卡牌",
+            // One card column per rarity; name it, don't say "任意卡牌".
+            CrystalSphereCardReward => colType switch
+            {
+                ColumnType.Rare => I18n.Tr("col_rare"),
+                ColumnType.Uncommon => I18n.Tr("col_uncommon"),
+                _ => I18n.Tr("col_common"),
+            },
             CrystalSphereRelic => "遗物",
             CrystalSphereCurse => "诅咒",
             _ => ""

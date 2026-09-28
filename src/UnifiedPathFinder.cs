@@ -213,15 +213,44 @@ public static partial class UnifiedPathFinder
         }
         indices.Reverse();
 
-        // Build filler list with DisplayLabels
+        // Build filler list with DisplayLabels. Every card column is 2×2 for +6 RNG, so they are
+        // interchangeable as stepping stones: name every rarity this gap can still spend rather
+        // than one arbitrary column, narrowing as columns get planned or spent on an earlier gap.
+        string? cardLabel = CardSteppingLabel(pool, consumed);
         var fillers = new List<(ColumnType? type, int benefit, string? label)>();
         foreach (int si in indices)
         {
             var stone = pool[si];
             string? label = string.IsNullOrEmpty(stone.DisplayLabel) ? null : stone.DisplayLabel;
-            fillers.Add((null, stone.RngBenefit, label));
+            fillers.Add((null, stone.RngBenefit, stone.IsCard ? cardLabel : label));
         }
 
         return (fillers, indices, dp[gap]); // goldCells = actual cell cost of stones used
     }
+
+    /// <summary>
+    /// Label for card stepping stones: every card rarity still in the pool, inner-to-outer
+    /// (白卡/蓝卡/金卡). A rarity drops out once its column is planned, already revealed (so
+    /// absent from the pool), or spent on an earlier gap — leaving the single forced one.
+    /// </summary>
+    private static string? CardSteppingLabel(List<GridItem> pool, bool[] consumed)
+    {
+        var parts = new List<(int rank, string label)>();
+        for (int i = 0; i < pool.Count; i++)
+        {
+            if (consumed[i] || !pool[i].IsCard) continue;
+            parts.Add((CardRank(pool[i].ColumnType), pool[i].DisplayLabel));
+        }
+        return parts.Count == 0
+            ? null
+            : string.Join("/", parts.OrderBy(p => p.rank).Select(p => p.label).Distinct());
+    }
+
+    private static int CardRank(ColumnType t) => t switch
+    {
+        ColumnType.Common => 0,
+        ColumnType.Uncommon => 1,
+        ColumnType.Rare => 2,
+        _ => 3
+    };
 }
