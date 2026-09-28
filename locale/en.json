@@ -56,7 +56,6 @@
     "inventory_benefit_6": "Remaining +6 offset",
     "overlay_brush_big": "Big",
     "overlay_brush_small": "Small",
-    "overlay_infeasible": "This path can't be clicked out on the board: grabbing the targets would inevitably reveal unplanned items too. Follow the text path and choose yourself.",
     "overlay_budget": "Too many click combinations to resolve this path — follow the text path.",
     "overlay_no_clicks": "Not enough divinations left to walk this path (it is geometrically reachable — it just needs a few more clicks). Try ↻ reset and retarget."
   }

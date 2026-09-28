@@ -28,10 +28,9 @@ public partial class PathOverlay : Control
     /// Search budget. Hitting either bound means "too complex to prove", not "impossible".
     /// The board changes up to 9 times per click (one FogUpdated per cleared cell), so a solve that
     /// took much longer than this would visibly hitch the click.
-    /// The time bound covers a whole Solve — the diagnostic re-run included — and aborts the search
-    /// rather than letting it run to completion. It is deliberately generous: spending a couple of
-    /// seconds to actually find a sequence beats reporting "too complex" and leaving the player
-    /// without a route.
+    /// The time bound covers the whole Solve and aborts the search rather than letting it run to
+    /// completion. It is deliberately generous: spending a couple of seconds to actually find a
+    /// sequence beats reporting "too complex" and leaving the player without a route.
     /// </summary>
     private const int NodeCap = 400000;
     private const double SolveBudgetMs = 2000;
@@ -46,8 +45,10 @@ public partial class PathOverlay : Control
     private CrystalSpherePredictor _predictor = null!;
 
     private readonly Dictionary<(int x, int y), NCrystalSphereCell> _cells = new();
-    private readonly Dictionary<(int x, int y), GridItem> _itemAt = new();
     private readonly List<Control> _markers = new();
+    // Cell -> item, as a flat array: the search reads it tens of thousands of times per solve.
+    private GridItem?[] _itemAtCell = Array.Empty<GridItem?>();
+    private readonly List<GridItem> _items = new();
     private Vector2 _pitch = new(57, 57);
     private InfoPanel? _panel;
 
@@ -61,9 +62,17 @@ public partial class PathOverlay : Control
     private readonly HashSet<GridItem> _candidateSet = new();
     private bool[] _need = Array.Empty<bool>();
     private bool[] _seen = Array.Empty<bool>();
+    private bool[] _blocked = Array.Empty<bool>();
+    private readonly List<(int x, int y)> _needed = new();
+    private readonly List<(int x, int y)> _mandatory = new();
+    private readonly List<(int x, int y)> _sorted = new();
+    private readonly HashSet<GridItem> _done = new();
     private readonly Dictionary<(int k, ulong lo, ulong hi), int> _seenBefore = new();
     private int _budgetClicks;
-    private readonly List<(int x, int y, bool big, int gained, int risky, int collateral)> _scored = new();
+    // Candidate clicks for one node, packed as (rank | x | y | big) so the per-node sort compares
+    // plain longs instead of calling a comparison delegate for every pair. Depth-indexed: the
+    // recursion below re-enters CandidateClicks and must not clobber the list being iterated.
+    private List<long>[] _bestByDepth = Array.Empty<List<long>>();
     private readonly List<(int, int)> _candCleared = new();
     private readonly List<GridItem> _candCompleted = new();
     private List<(int, int)>[] _clearedByDepth = Array.Empty<List<(int, int)>>();
@@ -74,6 +83,8 @@ public partial class PathOverlay : Control
     private List<(int x, int y)>[] _footBig = Array.Empty<List<(int, int)>>();
     private List<(int x, int y)>[] _footSmall = Array.Empty<List<(int, int)>>();
     private double _lastSolveMs;
+    private int _coverBound;
+    private int _rootCandidates;
     private Stopwatch _sw = new();
 
     public static void Create(NCrystalSphereScreen screen, InfoPanel? panel)
@@ -200,24 +211,31 @@ public partial class PathOverlay : Control
         var steps = raw.Select(t => new Step(t.type, t.offset, t.label, t.benefit)).ToList();
 
         var items = _predictor.GetAllItems();
-        _itemAt.Clear();
+        _items.Clear();
+        _items.AddRange(items);
+        int gw = _minigame.GridSize.X, gh = _minigame.GridSize.Y;
+        if (_itemAtCell.Length != gw * gh) _itemAtCell = new GridItem?[gw * gh];
+        else Array.Clear(_itemAtCell, 0, _itemAtCell.Length);
         foreach (var item in items)
             for (int i = 0; i < item.Source.Size.X; i++)
                 for (int j = 0; j < item.Source.Size.Y; j++)
-                    _itemAt[(item.Position.X + i, item.Position.Y + j)] = item;
+                    _itemAtCell[(item.Position.X + i) * gh + item.Position.Y + j] = item;
 
-        var solution = Solve(steps);
+        BuildFootprints();
+        int divinations = _predictor.DivinationCount;
+        _coverBound = CoverBound(steps, items, CellSim.SnapshotHidden(_minigame));
+        bool tooShort = _coverBound > divinations;
+        var solution = tooShort ? null : Solve(steps);
         if (solution == null)
         {
-            string failure = _budgetHit ? "overlay_budget"
-                : _outOfClicks ? "overlay_no_clicks"
-                : "overlay_infeasible";
-            _panel?.SetOverlayNote(I18n.Tr(failure));
+            _panel?.SetOverlayNote(I18n.Tr(tooShort || _outOfClicks ? "overlay_no_clicks" : "overlay_budget"));
             // A big-brush click fires FogUpdated once per cleared cell, so Rebuild runs many times
             // per click; log only when the answer actually changes.
-            Log($"no click sequence for {steps.Count} step(s) " +
-                $"({(_budgetHit ? "search budget hit" : _outOfClicks ? "out of divinations" : "geometrically impossible")}); " +
-                $"nodes={_nodes}, {_lastSolveMs:F0}ms");
+            string tail = $"bound={_coverBound}, rootN={_rootCandidates}, nodes={_nodes}, {_lastSolveMs:F0}ms";
+            string why = tooShort ? $"out of divinations (bound={_coverBound} > {divinations}, not searched)"
+                : _budgetHit ? $"search budget hit; {tail}"
+                : $"out of divinations; {tail}";
+            Log($"no click sequence for {steps.Count} step(s) ({why})");
             return;
         }
 
@@ -227,7 +245,7 @@ public partial class PathOverlay : Control
         Log($"{steps.Count} plan step(s) → {solution.Count} click(s) [" +
             string.Join(", ", solution.Select((c, i) =>
                 $"#{i + 1} ({c.X},{c.Y}) {(c.Big ? "big" : "small")}×{c.Completed.Count}")) + "] " +
-            $"nodes={_nodes}, {_lastSolveMs:F0}ms");
+            $"bound={_coverBound}, rootN={_rootCandidates}, nodes={_nodes}, {_lastSolveMs:F0}ms");
     }
 
     private void Log(string message)
@@ -356,36 +374,25 @@ public partial class PathOverlay : Control
     {
         BuildFootprints();
         _outOfClicks = false;
-        // One stopwatch for the whole solve: the diagnostic re-run below spends whatever is left of
-        // the budget instead of getting a fresh one, so the click can never hitch for 2x the cap.
         _sw = Stopwatch.StartNew();
         if (TrySolve(steps, _predictor.DivinationCount, out var clicks)) return clicks;
 
-        // Nothing fits in the remaining divinations. Re-solve with a click budget that cannot bind
-        // (a real sequence never needs more clicks than there are cells to clear) so that "ran out
-        // of divinations" can be told apart from "geometrically impossible". Failure path only, and
-        // it inherits the same node/time caps.
-        int nodes = _nodes;
-        double ms = _lastSolveMs;
-        bool capped = _budgetHit;
-        if (!capped)
-        {
-            int cells = _minigame.GridSize.X * _minigame.GridSize.Y;
-            if (TrySolve(steps, cells, out _)) _outOfClicks = true;
-        }
-        // Report the real solve, not the diagnostic re-run.
-        _nodes = nodes;
-        _lastSolveMs = ms;
-        _budgetHit = capped;
+        // A search that ran to completion and still failed has proved exactly one thing: the plan
+        // needs more clicks than are left. It can never prove "impossible", because every plan is
+        // realizable given enough divinations — walk the steps in order and clear each step's item
+        // cells one at a time, which touches nothing else and so cannot reveal anything early. So
+        // there is nothing to re-check with a larger budget; only a capped search is undecided.
+        if (!_budgetHit) _outOfClicks = true;
         return null;
     }
 
     private bool TrySolve(List<Step> steps, int budget, out List<Click> clicks)
     {
         _nodes = 0;
+        _rootCandidates = 0;
         _budgetHit = false;
         var hidden = CellSim.SnapshotHidden(_minigame);
-        var items = _itemAt.Values.Distinct().ToList();
+        var items = _items;
         _seenBefore.Clear();
         _budgetClicks = budget;
         clicks = new List<Click>();
@@ -400,6 +407,27 @@ public partial class PathOverlay : Control
     /// a single shared list would be clobbered by the nested call before the caller's own restore
     /// loop runs — which silently left cleared cells marked visible for every later candidate.
     /// </summary>
+    private List<long> BestScratch(int depth)
+    {
+        if (depth >= _bestByDepth.Length)
+        {
+            var grown = new List<long>[depth + 1];
+            Array.Copy(_bestByDepth, grown, _bestByDepth.Length);
+            _bestByDepth = grown;
+        }
+        return _bestByDepth[depth] ??= new List<long>();
+    }
+
+    /// <summary>
+    /// Pack a candidate as (rank, x, y, big) so that ranking it is just a descending long sort —
+    /// the hot path runs one sort per search node, and a comparison delegate dominated its cost.
+    /// </summary>
+    private static long Pack(int rank, int x, int y, bool big)
+        => ((long)rank << 12) | (uint)((x << 6) | (y << 1) | (big ? 1 : 0));
+
+    private static (int x, int y, bool big) Unpack(long packed)
+        => ((int)((packed >> 6) & 0x3F), (int)((packed >> 1) & 0x1F), (packed & 1) != 0);
+
     private List<(int, int)> ClearedScratch(int depth)
     {
         if (depth >= _clearedByDepth.Length)
@@ -424,6 +452,7 @@ public partial class PathOverlay : Control
         _footSmall = new List<(int x, int y)>[gw * gh];
         _need = new bool[gw * gh];
         _seen = new bool[gw * gh];
+        _blocked = new bool[gw * gh];
         for (int x = 0; x < gw; x++)
             for (int y = 0; y < gh; y++)
             {
@@ -450,7 +479,9 @@ public partial class PathOverlay : Control
 
         // Memoise on (step, board) but keep the *fewest* clicks ever used to reach it: a state that
         // failed with a small budget must be retried when reached later with a larger one, so
-        // keying on the board alone would silently prune valid sequences.
+        // keying on the board alone would silently prune valid sequences. The key is the whole
+        // board: a click centre may be an empty cell, so a board that swept up one fog cell is not
+        // interchangeable with one that did not.
         int used = _budgetClicks - clicksLeft;
         var key = (k, lo, hi);
         if (_seenBefore.TryGetValue(key, out int bestUsed) && bestUsed <= used) return false;
@@ -466,10 +497,15 @@ public partial class PathOverlay : Control
         _candidateSet.Clear();
         foreach (var it in candidates) _candidateSet.Add(it);
 
-        var best = CandidateClicks(steps, k, candidates, _candidateSet, hidden);
+        var best = CandidateClicks(steps, k, candidates, _candidateSet, hidden, _budgetClicks - clicksLeft);
+        // Diagnostics: the width of the tree's first level decides whether a deeper search bound can
+        // help at all or whether the branching itself has to come down. k stays 0 until something
+        // completes, so the budget is what marks the actual root.
+        if (k == 0 && clicksLeft == _budgetClicks) _rootCandidates = best.Count;
 
-        foreach (var (cx, cy, big) in best)
+        for (int ci = best.Count - 1; ci >= 0; ci--)
         {
+            var (cx, cy, big) = Unpack(best[ci]);
             // Depth-indexed: the recursive call below re-enters Dfs and would clobber a shared list.
             var cleared = ClearedScratch(_budgetClicks - clicksLeft);
             cleared.Clear();
@@ -501,102 +537,107 @@ public partial class PathOverlay : Control
 
     /// <summary>
     /// Clicks worth trying, best first. Centers are restricted to the items this step may grab: a
-    /// click on some other cell cannot finish them, so allowing it only multiplies equivalent
-    /// branches. Ranked by how many planned steps the click completes, then by how few cells it
-    /// disturbs outside the items it may grab, then big brush first (fewer divinations) — this
-    /// prefers the clean, progressing move and keeps the search from thrashing.
+    /// click that touches none of their cells cannot finish them and can be deferred past this step
+    /// without changing anything, so allowing it only multiplies equivalent branches. Ranked by how
+    /// many planned steps the click completes, then by how many of this step's cells it clears, then
+    /// by how few cells it disturbs outside the items it may grab, then big brush first (fewer
+    /// divinations) — this prefers the clean, progressing move and keeps the search from thrashing.
     /// </summary>
-    private List<(int x, int y, bool big)> CandidateClicks(
-        List<Step> steps, int k, List<GridItem> candidates, HashSet<GridItem> candidateSet, bool[] hidden)
+    private List<long> CandidateClicks(
+        List<Step> steps, int k, List<GridItem> candidates, HashSet<GridItem> candidateSet,
+        bool[] hidden, int depth)
     {
         int gw = _minigame.GridSize.X, gh = _minigame.GridSize.Y;
 
-        // Cells worth clearing: the candidate items' still-hidden cells.
-        Array.Clear(_need, 0, _need.Length);
+        // Cells worth clearing: the candidate items' still-hidden cells. Collected into a list so the
+        // candidate sweep below visits those cells only, instead of re-scanning the whole grid.
+        var needed = _needed;
+        foreach (var (px, py) in needed) _need[px * gh + py] = false;
+        needed.Clear();
         foreach (var item in candidates)
             for (int i = 0; i < item.Source.Size.X; i++)
                 for (int j = 0; j < item.Source.Size.Y; j++)
                 {
                     int px = item.Position.X + i, py = item.Position.Y + j;
-                    if (hidden[px * gh + py]) _need[px * gh + py] = true;
+                    if (!hidden[px * gh + py] || _need[px * gh + py]) continue;
+                    _need[px * gh + py] = true;
+                    needed.Add((px, py));
                 }
 
         // Every click that can reach one of those cells: the cell itself (small brush) and each
         // cell whose 3x3 covers it (big brush). Complete, so exhausting the search really does
         // prove that no sequence exists.
-        var scored = _scored;
+        var scored = BestScratch(depth);
         scored.Clear();
         Array.Clear(_seen, 0, _seen.Length);
-        for (int nx = 0; nx < gw; nx++)
-            for (int ny = 0; ny < gh; ny++)
-            {
-                if (!_need[nx * gh + ny]) continue;
-                for (int dx = -1; dx <= 1; dx++)
-                    for (int dy = -1; dy <= 1; dy++)
-                    {
-                        int cx = nx + dx, cy = ny + dy;
-                        if (cx < 0 || cx >= gw || cy < 0 || cy >= gh) continue;
-                        int ci = cx * gh + cy;
-                        if (_seen[ci] || !hidden[ci]) continue; // cleared cells cannot be clicked
-                        _seen[ci] = true;
-
-                        for (int b = 0; b < 2; b++)
-                        {
-                            bool big = b == 0;
-                            if (!big && !_need[ci]) continue; // a 1-cell clear must hit something useful
-                            _candCleared.Clear();
-                            _candCompleted.Clear();
-                            Simulate(cx, cy, big, hidden, _candCleared, _candCompleted);
-
-                            int collateral = 0;
-                            foreach (var (ux, uy) in _candCleared)
-                                if (_itemAt.TryGetValue((ux, uy), out var touched)
-                                    && !candidateSet.Contains(touched))
-                                    collateral++;
-
-                            // Rank the moves that actually advance the plan above the rest, and mark
-                            // the ones that spend an item a later target step needs — spending the
-                            // rare card on a filler step would make that target unreachable.
-                            int gained = 0;
-                            if (_candCompleted.Count > 0)
-                                gained = MatchesInOrder(_candCompleted, steps, k) ? _candCompleted.Count : -1;
-
-                            bool risky = false;
-                            foreach (var item in _candCompleted)
-                                for (int j = k + 1; j < steps.Count && !risky; j++)
-                                    if (steps[j].Label == null && Matches(steps[j], item)) risky = true;
-
-                            scored.Add((cx, cy, big, gained, risky ? 1 : 0, collateral));
-                            foreach (var (ux, uy) in _candCleared) hidden[ux * gh + uy] = true;
-                        }
-                    }
-            }
-
-        scored.Sort(ClickOrder);
-        // Copy out: the recursion reuses the scratch buffers.
-        var best = new List<(int x, int y, bool big)>(scored.Count);
-        foreach (var s in scored) best.Add((s.x, s.y, s.big));
-        return best;
-    }
-
-    private static readonly Comparison<(int x, int y, bool big, int gained, int risky, int collateral)> ClickOrder =
-        (a, b) =>
+        foreach (var (nx, ny) in needed)
         {
-            int c = b.gained.CompareTo(a.gained);      // advances the plan in order (rejects last)
-            if (c != 0) return c;
-            c = a.risky.CompareTo(b.risky);            // without spending a later target's item
-            if (c != 0) return c;
-            c = a.collateral.CompareTo(b.collateral);  // then disturbs the fewest foreign cells
-            if (c != 0) return c;
-            return b.big.CompareTo(a.big);             // then big brush — fewer divinations
-        };
+            for (int dx = -1; dx <= 1; dx++)
+                for (int dy = -1; dy <= 1; dy++)
+                {
+                    int cx = nx + dx, cy = ny + dy;
+                    if (cx < 0 || cx >= gw || cy < 0 || cy >= gh) continue;
+                    int ci = cx * gh + cy;
+                    if (_seen[ci] || !hidden[ci]) continue; // cleared cells cannot be clicked
+                    _seen[ci] = true;
+
+                    for (int b = 0; b < 2; b++)
+                    {
+                        bool big = b == 0;
+                        if (!big && !_need[ci]) continue; // a 1-cell clear must hit something useful
+                        _candCleared.Clear();
+                        _candCompleted.Clear();
+                        Simulate(cx, cy, big, hidden, _candCleared, _candCompleted);
+
+                        int collateral = 0;
+                        foreach (var (ux, uy) in _candCleared)
+                        {
+                            var touched = _itemAtCell[ux * gh + uy];
+                            if (touched != null && !candidateSet.Contains(touched)) collateral++;
+                        }
+
+                        // Rank the moves that actually advance the plan above the rest, and mark
+                        // the ones that spend an item a later target step needs — spending the
+                        // rare card on a filler step would make that target unreachable.
+                        int gained = 0;
+                        if (_candCompleted.Count > 0)
+                            gained = MatchesInOrder(_candCompleted, steps, k) ? _candCompleted.Count : -1;
+
+                        bool risky = false;
+                        foreach (var item in _candCompleted)
+                            for (int j = k + 1; j < steps.Count && !risky; j++)
+                                if (steps[j].Label == null && Matches(steps[j], item)) risky = true;
+
+                        // How much of this step's unfinished work the click does. A plan that only
+                        // just fits needs the item covered in its fewest possible clicks, and
+                        // "completes something" is too coarse to tell those clicks apart.
+                        int progress = 0;
+                        foreach (var (ux, uy) in _candCleared)
+                            if (_need[ux * gh + uy]) progress++;
+
+                        int rank = (gained + 1) << 11   // completes the plan, in order (rejects last)
+                            | progress << 6             // then clears the most of this step's cells
+                            | (risky ? 0 : 1) << 5      // without spending a later target's stone
+                            | (9 - collateral) << 1     // then disturbs the fewest foreign cells
+                            | (big ? 1 : 0);            // then big brush — fewer divinations
+                        scored.Add(Pack(rank, cx, cy, big));
+                        foreach (var (ux, uy) in _candCleared) hidden[ux * gh + uy] = true;
+                    }
+                }
+        }
+
+        // Ascending, so the caller walks the list backwards to get the ranking order.
+        scored.Sort();
+        return scored;
+    }
 
     /// <summary>Apply a click to the simulated board, recording the items it completes, in order.</summary>
     private void Simulate(int cx, int cy, bool big, bool[] hidden,
         List<(int, int)> cleared, List<GridItem> completed)
     {
         int gh = _minigame.GridSize.Y;
-        var done = new HashSet<GridItem>();
+        var done = _done;
+        done.Clear();
         foreach (var (x, y) in Foot(cx, cy, big))
         {
             int idx = x * gh + y;
@@ -606,7 +647,8 @@ public partial class PathOverlay : Control
 
             // Only record on completion: an item must be re-checked on every cell of it this click
             // clears, because it becomes complete on the cell that clears it last, not the first.
-            if (_itemAt.TryGetValue((x, y), out var item) && !done.Contains(item)
+            var item = _itemAtCell[idx];
+            if (item != null && !done.Contains(item)
                 && CellSim.AreAllCellsCleared(_minigame, hidden, item.Source, NoExtraCells))
             {
                 done.Add(item);
@@ -655,5 +697,129 @@ public partial class PathOverlay : Control
             else hi |= 1UL << (i - 64);
         }
         return (lo, hi);
+    }
+
+    // ============= Cover lower bound =============
+
+    /// <summary>
+    /// Admissible lower bound on the clicks any solution needs — safe to reject a plan on, because
+    /// it can only ever come out too low. Three independent arguments, the strongest wins: every
+    /// step's item must end up fully cleared and one click clears at most 9 cells, so the summed
+    /// unfinished cells of one item per step bound the click count; a click clears a 3x3 block, so
+    /// cells sitting Chebyshev-2 apart can never share a click; and target items are pinned to one
+    /// column, so their cells are mandatory and may share clicks with each other.
+    /// </summary>
+    private int CoverBound(List<Step> steps, List<GridItem> items, bool[] hidden)
+    {
+        int gh = _minigame.GridSize.Y;
+        int unfinished = 0, packFillers = 0;
+        var mandatory = _mandatory;
+        mandatory.Clear();
+        foreach (var step in steps)
+        {
+            // A filler's stone is interchangeable, so the cheapest one it could spend sets the bound.
+            int found = 0, fewestCells = int.MaxValue, fewestPack = int.MaxValue;
+            GridItem? only = null;
+            foreach (var item in items)
+            {
+                if (!Matches(step, item) || IsRevealed(item, hidden, gh)) continue;
+                found++;
+                only = item;
+                int cells = CountHidden(item, hidden, gh);
+                if (cells < fewestCells) fewestCells = cells;
+                int p = PackBound(item, hidden, gh);
+                if (p < fewestPack) fewestPack = p;
+            }
+            if (found == 0) continue;   // nothing left for this step to reveal
+            unfinished += fewestCells;
+            if (fewestPack > packFillers) packFillers = fewestPack;
+
+            // Only an unambiguous target contributes mandatory cells. A filler's stone is free, so no
+            // single filler cell is required.
+            if (step.Label != null || found != 1 || only == null) continue;
+            for (int i = 0; i < only.Source.Size.X; i++)
+                for (int j = 0; j < only.Source.Size.Y; j++)
+                {
+                    int x = only.Position.X + i, y = only.Position.Y + j;
+                    if (hidden[x * gh + y]) mandatory.Add((x, y));
+                }
+        }
+        return Math.Max(Math.Max((unfinished + 8) / 9, packFillers), PackUnion(mandatory, gh));
+    }
+
+    /// <summary>
+    /// Greedy Chebyshev packing over every mandatory cell at once, tried in four scan orders — the
+    /// greedy is order-sensitive, so the best of the four is the tightest safe statement. One 3x3
+    /// click cannot cover two packed cells, so n packed cells cost at least n clicks. Far-apart
+    /// targets therefore add up, instead of hiding behind a per-item maximum.
+    /// </summary>
+    private int PackUnion(List<(int x, int y)> cells, int gh)
+    {
+        int gw = _minigame.GridSize.X, best = 0;
+        for (int order = 0; order < 4; order++)
+        {
+            bool byX = (order & 1) == 0, desc = (order & 2) != 0;
+            _sorted.Clear();
+            _sorted.AddRange(cells);
+            _sorted.Sort((a, b) =>
+            {
+                int c = byX ? a.x.CompareTo(b.x) : a.y.CompareTo(b.y);
+                if (c == 0) c = byX ? a.y.CompareTo(b.y) : a.x.CompareTo(b.x);
+                return desc ? -c : c;
+            });
+
+            Array.Clear(_blocked, 0, _blocked.Length);
+            int count = 0;
+            foreach (var (x, y) in _sorted)
+            {
+                if (_blocked[x * gh + y]) continue;
+                count++;
+                for (int dx = -1; dx <= 1; dx++)
+                    for (int dy = -1; dy <= 1; dy++)
+                    {
+                        int bx = x + dx, by = y + dy;
+                        if (bx < 0 || bx >= gw || by < 0 || by >= gh) continue;
+                        _blocked[bx * gh + by] = true;
+                    }
+            }
+            if (count > best) best = count;
+        }
+        return best;
+    }
+
+    /// <summary>Cells of one item still hidden, i.e. still needing to be covered before it reveals.</summary>
+    private static int CountHidden(GridItem item, bool[] hidden, int gh)
+    {
+        int n = 0;
+        for (int i = 0; i < item.Source.Size.X; i++)
+            for (int j = 0; j < item.Source.Size.Y; j++)
+                if (hidden[(item.Position.X + i) * gh + item.Position.Y + j]) n++;
+        return n;
+    }
+
+    /// <summary>
+    /// Greedy Chebyshev packing: take a hidden cell, block everything within one cell of it, repeat.
+    /// One 3x3 click cannot cover two picked cells, so a packing of n cells costs at least n clicks.
+    /// </summary>
+    private int PackBound(GridItem item, bool[] hidden, int gh)
+    {
+        int gw = _minigame.GridSize.X;
+        Array.Clear(_blocked, 0, _blocked.Length);
+        int count = 0;
+        for (int i = 0; i < item.Source.Size.X; i++)
+            for (int j = 0; j < item.Source.Size.Y; j++)
+            {
+                int x = item.Position.X + i, y = item.Position.Y + j;
+                if (!hidden[x * gh + y] || _blocked[x * gh + y]) continue;
+                count++;
+                for (int dx = -1; dx <= 1; dx++)
+                    for (int dy = -1; dy <= 1; dy++)
+                    {
+                        int bx = x + dx, by = y + dy;
+                        if (bx < 0 || bx >= gw || by < 0 || by >= gh) continue;
+                        _blocked[bx * gh + by] = true;
+                    }
+            }
+        return count;
     }
 }

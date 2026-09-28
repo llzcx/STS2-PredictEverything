@@ -56,7 +56,6 @@
     "inventory_benefit_6": "剩余+6偏移量之和",
     "overlay_brush_big": "大",
     "overlay_brush_small": "小",
-    "overlay_infeasible": "位置所限，盘面上点不出这条路径：要拿的目标必然会顺带揭开计划外的物品。请按底部路径自行取舍。",
     "overlay_budget": "这条路线的点击组合过于复杂，未能在限定时间内算出可用序列，请按底部路径操作。",
     "overlay_no_clicks": "剩余占卜次数不够走完这条路径（位置本身是可行的，只差次数）。建议点 ↻ 重置后重选目标。"
   }
