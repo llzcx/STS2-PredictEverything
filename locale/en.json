@@ -45,6 +45,8 @@
     "legend_filter": "Path: DP min grid cost. Prefers small golds (1 cell=1 offset). Potion selection auto-expands prerequisites (#3→#1→#2). Candidate offsets tried nearest-first.",
     "legend_substitute": "Same-offset items are interchangeable: gold/potions/relics = +1, cards = +6. Swap freely during play.",
     "plan_long_warning": "Many steps — verify path feasibility carefully!",
+    "warn_no_potion": "⚠ No potion selected: do not reveal potions mid-path or predictions will shift",
+    "warn_potion_order": "⚠ Potions planned: reveal them exactly at path positions, or predictions will shift",
     "col_common_potion": "Com.Potion",
     "col_rare_potion": "Rare Potion",
     "locked_common_potion_col": "Com.Potion",

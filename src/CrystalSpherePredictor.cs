@@ -83,6 +83,7 @@ public class CrystalSpherePredictor
     public ColumnState RarePotionColumn { get; } = new(ColumnType.RarePotion);
     public int TotalPotionCount => PotionData?.TotalCount ?? 0;
     public int RevealedPotionCount => PotionData?.RevealedCount ?? 0;
+    public int PlannedPotionCount { get; private set; }
     public int UnrevealedCommonCount => PotionData?.UnrevealedCommonCount ?? 0;
     public int UnrevealedRareCount => PotionData?.UnrevealedRareCount ?? 0;
     public bool[] PotionRevealed => PotionData?.Revealed ?? System.Array.Empty<bool>();
@@ -202,6 +203,7 @@ public class CrystalSpherePredictor
         _cardColumnsRevealed = 0;
         _goldsRevealed = 0;
         _relicsRevealed = 0;
+        PlannedPotionCount = 0;
         foreach (var col in new[] { Rare, Uncommon, Common, Relic })
         { col.LockedAt = -1; col.PlannedOffsets.Clear(); }
         BuildCardMaps();
@@ -238,6 +240,13 @@ public class CrystalSpherePredictor
     // RevealedPotionCount tracks actual potions revealed (NOT TotalPotionCount).
     // Potion ToReward advances shared RNG before Populate, so ALL cards/relics see it.
     public int CardPredictionOffset => RevealedPotionCount + _goldsRevealed + _relicsRevealed + _cardColumnsRevealed * 6;
+
+    /// <summary>
+    /// CardPredictionOffset adjusted for dropdown-planned potions that haven't been
+    /// revealed yet. Their Phase 1 ToReward advances shared RNG before Phase 2 Populate.
+    /// </summary>
+    public int EffectiveCardPredictionOffset =>
+        CardPredictionOffset + Math.Max(0, PlannedPotionCount - RevealedPotionCount);
 
     public void OnGoldRevealed()
     {
@@ -285,6 +294,17 @@ public class CrystalSpherePredictor
             if (col.IsLocked) col.LockedAt++;
         }
         CurrentOffset++;
+        // Mark the matching potion column as locked so ComputePlan won't retry it.
+        // Potion PlannedOffsets are reveal offsets (not shifted to Predictions index).
+        // CardPredictionOffset already includes this potion (+1), so reveal = cur - 1.
+        int revealOff = CardPredictionOffset - 1;
+        var potCol = rarity == PotionRarity.Rare ? RarePotionColumn : CommonPotionColumn;
+        if (potCol.HasPlan && potCol.LockedAt < 0 && potCol.PlannedOffsets.Contains(revealOff))
+        {
+            potCol.LockedAt = revealOff;
+            if (PredictEverythingConfig.Instance.VerboseLogging)
+                ModLogger.Info($"  {potCol.Type} locked at offset {revealOff}");
+        }
         StateChanged?.Invoke();
         PlanChanged?.Invoke();
         if (PredictEverythingConfig.Instance.VerboseLogging)
@@ -374,6 +394,7 @@ public class CrystalSpherePredictor
 
         // Build grid targets from manually planned offsets
         var gridTargets = new List<GridTarget>();
+        int shift = PlannedPotionCount;
         foreach (var item in unresolved)
         {
             var state = GetColumnState(item.col);
@@ -391,11 +412,17 @@ public class CrystalSpherePredictor
                 ColumnType.RarePotion => 4,              // 2×2 potion
                 _ => 4                                   // 2×2 card
             };
+            // Cards/relics: PlannedOffsets stores Predictions indices (shifted for display).
+            // Convert back to reveal offset for pathfinder. Potions: not shifted.
+            int revealOff = item.offset;
+            bool isPot = item.col == ColumnType.CommonPotion || item.col == ColumnType.RarePotion;
+            if (shift > 0 && !isPot)
+                revealOff -= shift;
             gridTargets.Add(new GridTarget
             {
                 Kind = kind,
                 ColumnType = item.col,
-                TargetOffset = item.offset,
+                TargetOffset = revealOff,
                 Cost = cellCost,
                 Benefit = item.cost,
                 Label = state.Label,
@@ -829,12 +856,6 @@ public class CrystalSpherePredictor
         Relic.PlannedOffsets.Clear(); CommonPotionColumn.PlannedOffsets.Clear(); RarePotionColumn.PlannedOffsets.Clear();
         var sw = Stopwatch.StartNew();
 
-        // Card/relic target resolution — only offsets >= current position
-        int[]? rareOff = rt.HasValue ? FindCardOffsets(RareCardMap, rt.Value).Where(o => o >= CardPredictionOffset).ToArray() : null;
-        int[]? uncOff = ut.HasValue ? FindCardOffsets(UncommonCardMap, ut.Value).Where(o => o >= CardPredictionOffset).ToArray() : null;
-        int[]? comOff = ct.HasValue ? FindCardOffsets(CommonCardMap, ct.Value).Where(o => o >= CardPredictionOffset).ToArray() : null;
-        int[]? relOff = relT != null && RelicMap.TryGetValue(relT, out var ro) ? ro.Where(o => o >= CardPredictionOffset).ToArray() : null;
-
         // === Potion prerequisite expansion (global-counter-aware) ===
         // CP and RP share a single global potion counter. Each flex slot greedily
         // prefers CP (3 grid cells) over RP (4 cells), respecting board item limits.
@@ -888,6 +909,26 @@ public class CrystalSpherePredictor
             return (false, "", string.Format(I18n.Tr("error_potion_overflow"), totalNeeded, availCommon + availRare));
         }
 
+        // Card/relic: Predictions index = Phase 2 Populate offset.
+        // Reveal offset = Predictions index - potionShift (Phase 1 RNG shifts everything).
+        // Filter: only offsets reachable from current position.
+        // Store raw Predictions indices for display; convert to reveal offsets for pathfinder.
+        int potionShift = maxPotionIdx >= 0
+            ? maxPotionIdx - RevealedPotionCount + 1 : 0;
+        int[]? rarePred = rt.HasValue ? FindCardOffsets(RareCardMap, rt.Value)
+            .Where(o => o - potionShift >= CardPredictionOffset).ToArray() : null;
+        int[]? uncPred = ut.HasValue ? FindCardOffsets(UncommonCardMap, ut.Value)
+            .Where(o => o - potionShift >= CardPredictionOffset).ToArray() : null;
+        int[]? comPred = ct.HasValue ? FindCardOffsets(CommonCardMap, ct.Value)
+            .Where(o => o - potionShift >= CardPredictionOffset).ToArray() : null;
+        int[]? relPred = relT != null && RelicMap.TryGetValue(relT, out var ro)
+            ? ro.Where(o => o - potionShift >= CardPredictionOffset).ToArray() : null;
+        // Reveal offsets for pathfinder
+        int[]? rareOff = rarePred?.Select(o => o - potionShift).ToArray();
+        int[]? uncOff = uncPred?.Select(o => o - potionShift).ToArray();
+        int[]? comOff = comPred?.Select(o => o - potionShift).ToArray();
+        int[]? relOff = relPred?.Select(o => o - potionShift).ToArray();
+
         if (PredictEverythingConfig.Instance.VerboseLogging && potionTargets.Count > 0)
         {
             var ptDesc = string.Join(", ", potionTargets.Select(p =>
@@ -907,6 +948,8 @@ public class CrystalSpherePredictor
             PotionRarity = p.rarity,
             Label = GetColumnState(p.type).Label,
         }).ToList();
+
+        PlannedPotionCount = potionTargets.Count;
 
         bool hasTarget = rareOff != null || uncOff != null || comOff != null || relOff != null || potionTargets.Count > 0;
         if (!hasTarget) { ModLogger.Info($"  OptPath ({sw.Elapsed.TotalMilliseconds:F1}ms): no targets"); return (true, "", null); }
@@ -953,7 +996,13 @@ public class CrystalSpherePredictor
         foreach (var (type, offset, _, _) in best)
         {
             if (type.HasValue && targetedTypes.Contains(type.Value))
-                GetColumnState(type.Value).PlannedOffsets.Add(offset);
+            {
+                // Card/relic: convert reveal offset back to Predictions index for display.
+                // Potions: keep reveal offset as-is (pathfinder needs it).
+                bool isPot = type == ColumnType.CommonPotion || type == ColumnType.RarePotion;
+                int storedOff = isPot ? offset : offset + potionShift;
+                GetColumnState(type.Value).PlannedOffsets.Add(storedOff);
+            }
         }
         PlanChanged?.Invoke();
 

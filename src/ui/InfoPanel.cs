@@ -1018,6 +1018,22 @@ public partial class InfoPanel : Control
                      && commonPotT == null && rarePotT == null)
                 _planLabel.Text = "";
         }
+        // No-potion warning: must come AFTER RefreshPlanLabel (which overwrites the label).
+        if (feasible && !string.IsNullOrEmpty(sequence)
+            && _predictor.PlannedPotionCount == 0
+            && _predictor.TotalPotionCount > _predictor.RevealedPotionCount
+            && (rareT != null || uncT != null || comT != null || relT != null)
+            && _planLabel != null)
+        {
+            _planLabel.Text += $"\n[color=#E8A833]{I18n.Tr("warn_no_potion")}[/color]";
+        }
+        // Potion-order warning: potions in path — must reveal at exact positions.
+        if (feasible && !string.IsNullOrEmpty(sequence)
+            && _predictor.PlannedPotionCount > 0
+            && _planLabel != null)
+        {
+            _planLabel.Text += $"\n[color=#E8A833]{I18n.Tr("warn_potion_order")}[/color]";
+        }
     }
 
     private static void ParseCardFilter(OptionButton? ob, ColumnType col, ref (string, bool)? target)

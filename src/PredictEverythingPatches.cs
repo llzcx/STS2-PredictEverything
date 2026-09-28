@@ -149,9 +149,9 @@ public static class PredictEverythingPatches
                            "│  Populate: +6 RNG (3×NextItem + 3×NextFloat)";
                 predictable = true;
 
-                int offset = pred.CardPredictionOffset;
+                int offset = pred.EffectiveCardPredictionOffset;
                 var predictedCards = pred.Predictions[offset].GetCards(colType);
-                ModLogger.Info($"│  → CardPredictionOffset = {offset} (counter={pred.BaseCounter + offset})");
+                ModLogger.Info($"│  → EffectiveCardPredictionOffset = {offset} (counter={pred.BaseCounter + offset})");
                 ModLogger.Info($"│  → Predicted {colType}: [{string.Join(", ", predictedCards.Select(c => c.Upgraded ? c.Name + "+" : c.Name))}]");
                 _cardsRevealed++;
                 pred.OnColumnRevealed(colType, 6);
@@ -163,6 +163,12 @@ public static class PredictEverythingPatches
                 rngImpact = "ToReward: 0 RNG (stores RNG via SetRng)\n" +
                            "│  Populate: depends on RelicFactory.PullNextRelicFromFront";
                 predictable = true;
+
+                int offset = pred.EffectiveCardPredictionOffset;
+                var relicPred = pred.Predictions[offset].Relic;
+                ModLogger.Info($"│  → EffectiveCardPredictionOffset = {offset} (counter={pred.BaseCounter + offset})");
+                ModLogger.Info($"│  → Predicted Relic: [{relicPred.Name}]");
+
                 _relicsRevealed++;
                 pred.OnColumnRevealed(ColumnType.Relic, 1);
                 break;

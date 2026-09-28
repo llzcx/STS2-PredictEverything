@@ -45,6 +45,8 @@
     "legend_filter": "路径算法：DP最小化格子代价。优先小金币填缝(1格=1贡献)。药水按序号自动展开前置(选③补①→②)。候选偏移从近到远逐一验证，找到即停。",
     "legend_substitute": "同偏移量物品可任意替换：小金币/大金币/药水/遗物 = +1，卡牌 = +6。实际操作时同偏移的物品可互换。",
     "plan_long_warning": "步数较多，请仔细评估路径可行性！",
+    "warn_no_potion": "⚠ 未选择药水：请勿在中途点开药水，否则预测会发生偏移",
+    "warn_potion_order": "⚠ 已规划药水：请严格按路径顺序揭示药水，提前或跳过将导致预测偏移",
     "col_common_potion": "白药水",
     "col_rare_potion": "金药水",
     "locked_common_potion_col": "白药水",
