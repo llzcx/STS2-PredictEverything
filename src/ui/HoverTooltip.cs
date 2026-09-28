@@ -129,11 +129,14 @@ public static class HoverTooltip
         rarityLabel.AddThemeFontSizeOverride("font_size", 11);
         vbox.AddChild(rarityLabel);
 
-        var flavor = prediction.Relic.Flavor;
-        var flavorText = flavor.GetFormattedText();
-        if (!string.IsNullOrEmpty(flavorText) && flavorText.Length > 2)
+        // The effect, not .Flavor: relic flavor text is still a placeholder in this build
+        // ("这个遗物的细节将在未来揭晓……"), so it told the player nothing. PreviewPopup already
+        // shows DynamicDescription — keep the two surfaces consistent.
+        var desc = prediction.Relic.DynamicDescription;
+        var descText = desc.GetFormattedText();
+        if (!string.IsNullOrEmpty(descText))
         {
-            var descLabel = MakeMegaLabel(flavorText, 12);
+            var descLabel = MakeMegaLabel(descText, 12);
             vbox.AddChild(descLabel);
         }
 
