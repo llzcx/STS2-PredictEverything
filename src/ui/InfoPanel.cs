@@ -397,7 +397,9 @@ public partial class InfoPanel : Control
             _rowsContainer.RemoveChild(child);
             child.QueueFree();
         }
-        int currentOffset = _predictor.CurrentOffset;
+        // Plan-aware basis: with potions planned, the next reveal lands PlannedPotionCount rows
+        // further down, because their Phase 1 ToReward runs before any Phase 2 Populate.
+        int currentOffset = _predictor.EffectiveCardPredictionOffset;
 
         for (int row = 0; row <= CrystalSpherePredictor.MaxOffset; row++)
         {
@@ -691,7 +693,7 @@ public partial class InfoPanel : Control
                 if (mb.ButtonIndex == MouseButton.Left)
                 {
                     if (_predictor.IsColumnLocked(capturedCol)) return;
-                    if (capturedRow < _predictor.CurrentOffset) return;
+                    if (capturedRow < _predictor.EffectiveCardPredictionOffset) return;
                     if (PredictEverythingConfig.Instance.VerboseLogging)
                     {
                         string cellDesc = FormatCellDesc(capturedRow, capturedCol, pred);

@@ -204,6 +204,7 @@ public class CrystalSpherePredictor
         _goldsRevealed = 0;
         _relicsRevealed = 0;
         PlannedPotionCount = 0;
+        _plannedPotionTotal = 0;
         foreach (var col in new[] { Rare, Uncommon, Common, Relic })
         { col.LockedAt = -1; col.PlannedOffsets.Clear(); }
         BuildCardMaps();
@@ -242,11 +243,30 @@ public class CrystalSpherePredictor
     public int CardPredictionOffset => RevealedPotionCount + _goldsRevealed + _relicsRevealed + _cardColumnsRevealed * 6;
 
     /// <summary>
-    /// CardPredictionOffset adjusted for dropdown-planned potions that haven't been
-    /// revealed yet. Their Phase 1 ToReward advances shared RNG before Phase 2 Populate.
+    /// Potions the current plan commits to revealing, counted from the start of the potion
+    /// sequence (ComputeOptimalPath sets maxPotionIdx + 1). 0 when no potion is planned.
+    /// A total, not a remaining count, so it stays valid as planned potions get revealed.
     /// </summary>
-    public int EffectiveCardPredictionOffset =>
-        CardPredictionOffset + Math.Max(0, PlannedPotionCount - RevealedPotionCount);
+    private int _plannedPotionTotal;
+
+    /// <summary>
+    /// How many potions will offset the next reveal. Settlement runs every potion's ToReward
+    /// (Phase 1) before any Populate (Phase 2), so a card/relic's counter is
+    /// base + (potions revealed by the end) + its own Phase 2 cost, and the end count is
+    /// unknowable while playing. Assume the plan is followed — but never assume fewer potions
+    /// than were already revealed, since an unplanned reveal still shifts everything.
+    /// </summary>
+    private int AssumedPotionCount => Math.Max(RevealedPotionCount, _plannedPotionTotal);
+
+    /// <summary>
+    /// The Predictions row the next non-potion reveal lands on. extraPotions covers potions one
+    /// click would uncover beyond what the plan accounts for (the hover preview with no plan).
+    /// </summary>
+    public int Phase2OffsetFor(int extraPotions) =>
+        Math.Max(AssumedPotionCount, RevealedPotionCount + extraPotions)
+        + _goldsRevealed + _relicsRevealed + _cardColumnsRevealed * 6;
+
+    public int EffectiveCardPredictionOffset => Phase2OffsetFor(0);
 
     public void OnGoldRevealed()
     {
@@ -258,7 +278,9 @@ public class CrystalSpherePredictor
 
     public void OnColumnRevealed(ColumnType col, int rngCost)
     {
-        int offset = CardPredictionOffset;
+        // Freeze the row the prediction was shown at, so the end-of-event accuracy report
+        // compares that frozen prediction against the settled actuals.
+        int offset = EffectiveCardPredictionOffset;
         GetColumnState(col).LockedAt = offset;
         GetColumnState(col).PlannedOffsets.Add(offset);
         if (col == ColumnType.Relic)
@@ -288,11 +310,9 @@ public class CrystalSpherePredictor
         PotionData.RevealedCount++;
 
         // Potion ToReward consumes 1 RNG on the SHARED RNG object before any Populate.
-        // All previously-locked columns will see this incremented counter during Populate.
-        foreach (var col in new[] { Rare, Uncommon, Common, Relic })
-        {
-            if (col.IsLocked) col.LockedAt++;
-        }
+        // Already-locked rows are NOT shifted: EffectiveCardPredictionOffset budgets for every
+        // potion the plan will reveal, so those rows were already the final ones. Shifting them
+        // here is what made the frozen prediction silently match the actual after the fact.
         CurrentOffset++;
         // Mark the matching potion column as locked so ComputePlan won't retry it.
         // Potion PlannedOffsets are reveal offsets (not shifted to Predictions index).
@@ -854,6 +874,7 @@ public class CrystalSpherePredictor
     {
         Rare.PlannedOffsets.Clear(); Uncommon.PlannedOffsets.Clear(); Common.PlannedOffsets.Clear();
         Relic.PlannedOffsets.Clear(); CommonPotionColumn.PlannedOffsets.Clear(); RarePotionColumn.PlannedOffsets.Clear();
+        _plannedPotionTotal = 0; // re-set below only if this search yields a usable plan
         var sw = Stopwatch.StartNew();
 
         // === Potion prerequisite expansion (global-counter-aware) ===
@@ -950,6 +971,9 @@ public class CrystalSpherePredictor
         }).ToList();
 
         PlannedPotionCount = potionTargets.Count;
+        // The plan reveals potion sequence entries 0..maxPotionIdx, so that is the end count the
+        // next reveal's counter will be offset by. Stays put as those potions get revealed.
+        _plannedPotionTotal = maxPotionIdx + 1;
 
         bool hasTarget = rareOff != null || uncOff != null || comOff != null || relOff != null || potionTargets.Count > 0;
         if (!hasTarget) { ModLogger.Info($"  OptPath ({sw.Elapsed.TotalMilliseconds:F1}ms): no targets"); return (true, "", null); }

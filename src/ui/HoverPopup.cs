@@ -319,8 +319,9 @@ public partial class HoverPopup : Control
 
         // 4. Build preview entries in reveal order
         int potionSeqIdx = _predictor.RevealedPotionCount; // for frozen potion sequence
-        int phase2Offset = _predictor.CardPredictionOffset + newPotionTotal;
-        // Phase 1 advances RNG by newPotionTotal; Phase 2 starts from there.
+        // Phase 1 consumes every potion before any Phase 2 Populate, so the first entry's row is
+        // offset by the eventual potion count — the same basis the panel and reveal log use.
+        int phase2Offset = _predictor.Phase2OffsetFor(newPotionTotal);
 
         foreach (var item in orderedItems)
         {
